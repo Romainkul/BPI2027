@@ -1,0 +1,232 @@
+Checking if DuckDB database file modeler\data\extended\events.duckdb is available. New file will be created if it does not exist yet.
+    IMPORTANT! Do not connect to DuckDB database file 'modeler\data\extended\events.duckdb' while this script is running!
+    (Or, if you like living on the edge, at least disconnect before the script tries writing to it.)
+Start extraction of object-centric event data from all issues of repository camunda/camunda-modeler using GitHub REST API via PyGitHub library.
+Status updates will be displayed every 1% progress and every 5 minutes. While you wait, you can read about GitHub API rate limits here: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+01-12-2026 17:50    Starting data extraction for approximately 6358 issues ...
+01-12-2026 17:50    Extracting and mapping data for issue #6358 done ...0.0% (about 0.0s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #6267 done ...1.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #6196 done ...2.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #6125 done ...3.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #6055 done ...4.0% (about 0.7s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5982 done ...5.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5909 done ...6.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5831 done ...7.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5761 done ...8.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5681 done ...9.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5610 done ...10.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5532 done ...11.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5459 done ...12.0% (about 1.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5375 done ...13.0% (about 1.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5305 done ...14.0% (about 1.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5227 done ...15.0% (about 1.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5158 done ...16.0% (about 1.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5093 done ...17.0% (about 1.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #5024 done ...18.0% (about 1.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4943 done ...19.0% (about 1.1s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4875 done ...20.0% (about 1.1s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4807 done ...21.0% (about 1.0s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4740 done ...22.0% (about 1.0s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4657 done ...23.0% (about 1.0s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4586 done ...24.0% (about 0.9s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4512 done ...25.0% (about 0.9s remaining)
+01-12-2026 17:50    ⚠️ Skipping issue #4452 due to unexpected error while processing: '171150812'
+01-12-2026 17:50    Extracting and mapping data for issue #4441 done ...26.0% (about 1.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4370 done ...27.0% (about 1.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4294 done ...28.0% (about 1.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4221 done ...29.0% (about 1.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4151 done ...30.0% (about 1.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4081 done ...31.0% (about 1.1s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #4011 done ...32.0% (about 1.1s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3938 done ...33.0% (about 1.0s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3869 done ...34.0% (about 1.0s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3803 done ...35.0% (about 1.0s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3730 done ...36.0% (about 0.9s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3656 done ...37.0% (about 0.9s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3587 done ...38.0% (about 0.9s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3513 done ...39.0% (about 0.9s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3438 done ...40.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3370 done ...41.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3299 done ...42.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3226 done ...43.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3158 done ...44.0% (about 0.7s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3088 done ...45.0% (about 0.7s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #3022 done ...46.0% (about 0.9s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2951 done ...47.0% (about 0.9s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2881 done ...48.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2812 done ...49.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2743 done ...50.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2673 done ...51.0% (about 0.8s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2605 done ...52.0% (about 0.7s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2537 done ...53.0% (about 0.7s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2467 done ...54.0% (about 0.7s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2401 done ...55.0% (about 0.7s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2333 done ...56.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2263 done ...57.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2196 done ...58.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2129 done ...59.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #2060 done ...60.0% (about 0.6s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1993 done ...61.0% (about 0.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1921 done ...62.0% (about 0.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1852 done ...63.0% (about 0.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1784 done ...64.0% (about 0.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1718 done ...65.0% (about 0.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1650 done ...66.0% (about 0.5s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1580 done ...67.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1513 done ...68.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1446 done ...69.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1373 done ...70.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1299 done ...71.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1231 done ...72.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1156 done ...73.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1088 done ...74.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #1019 done ...75.0% (about 0.4s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #948 done ...76.0% (about 0.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #875 done ...77.0% (about 0.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #799 done ...78.0% (about 0.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #731 done ...79.0% (about 0.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #662 done ...80.0% (about 0.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #594 done ...81.0% (about 0.3s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #530 done ...82.0% (about 0.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #454 done ...83.0% (about 0.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #387 done ...84.0% (about 0.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #317 done ...85.0% (about 0.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #252 done ...86.0% (about 0.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #184 done ...87.0% (about 0.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #118 done ...88.0% (about 0.2s remaining)
+01-12-2026 17:50    Extracting and mapping data for issue #51 done ...89.0% (about 0.1s remaining)
+01-12-2026 17:50    Data extraction done! (Final percentage can differ from 100% since it's calculated based on the initial estimate of the number of issues.)
+01-12-2026 17:50    Saving object-centric event data extracted from camunda/camunda-modeler to DuckDB database file modeler\data\extended\events.duckdb, schema main.
+Cannot drop schema "main" because it is an internal system entry
+    Table object_types (4 records) done.
+    Table object_attributes (15 records) done.
+    Table objects (12438 records) done.
+    Table object_attribute_values (37781 records) done.
+    Table event_types (57 records) done.
+    Table events (119199 records) done.
+    Table event_attributes (63 records) done.
+    Table event_attribute_values (67955 records) done.
+    Table relation_qualifiers (7 records) done.
+    Table event_to_object (255091 records) done.
+    Table object_to_object (17591 records) done.
+    Table event_to_object_attribute_value (0 records) done.
+01-12-2026 17:50    All done!
+Overwriting schema 'statistics'
+All done! You can explore the statistics on the OCED in schema main, using the views located in schema statistics of your DuckDB database file modeler\data\extended\events.duckdb.
+Overwriting schema 'ocel2'
+    creating OCEL 2.0 table 'event'
+    creating OCEL 2.0 table 'event_map_type'
+    creating OCEL 2.0 table 'event_object'
+    creating OCEL 2.0 table 'object_object'
+    creating OCEL 2.0 table 'object'
+    creating OCEL 2.0 table 'object_map_type'
+    creating OCEL 2.0 table 'event_created'
+    creating OCEL 2.0 table 'event_committed'
+    creating OCEL 2.0 table 'event_labeled'
+    creating OCEL 2.0 table 'event_assigned'
+    creating OCEL 2.0 table 'event_commented'
+    creating OCEL 2.0 table 'event_ready_for_review'
+    creating OCEL 2.0 table 'event_review_requested'
+    creating OCEL 2.0 table 'event_unlabeled'
+    creating OCEL 2.0 table 'event_copilot_work_started'
+    creating OCEL 2.0 table 'event_reviewed'
+    creating OCEL 2.0 table 'event_auto_rebase_enabled'
+    creating OCEL 2.0 table 'event_merged'
+    creating OCEL 2.0 table 'event_closed'
+    creating OCEL 2.0 table 'event_head_ref_deleted'
+    creating OCEL 2.0 table 'event_milestoned'
+    creating OCEL 2.0 table 'event_base_ref_changed'
+    creating OCEL 2.0 table 'event_head_ref_force_pushed'
+    creating OCEL 2.0 table 'event_cross_referenced'
+    creating OCEL 2.0 table 'event_renamed'
+    creating OCEL 2.0 table 'event_convert_to_draft'
+    creating OCEL 2.0 table 'event_mentioned'
+    creating OCEL 2.0 table 'event_subscribed'
+    creating OCEL 2.0 table 'event_referenced'
+    creating OCEL 2.0 table 'event_auto_squash_enabled'
+    creating OCEL 2.0 table 'event_auto_merge_disabled'
+    creating OCEL 2.0 table 'event_base_ref_force_pushed'
+    creating OCEL 2.0 table 'event_automatic_base_change_succeeded'
+    creating OCEL 2.0 table 'event_added_to_stack'
+    creating OCEL 2.0 table 'event_connected'
+    creating OCEL 2.0 table 'event_unsubscribed'
+    creating OCEL 2.0 table 'event_copilot_work_finished'
+    creating OCEL 2.0 table 'event_unassigned'
+    creating OCEL 2.0 table 'event_reopened'
+    creating OCEL 2.0 table 'event_review_dismissed'
+    creating OCEL 2.0 table 'event_disconnected'
+    creating OCEL 2.0 table 'event_demilestoned'
+    creating OCEL 2.0 table 'event_parent_issue_added'
+    creating OCEL 2.0 table 'event_parent_issue_removed'
+    creating OCEL 2.0 table 'event_issue_type_added'
+    creating OCEL 2.0 table 'event_review_request_removed'
+    creating OCEL 2.0 table 'event_marked_as_duplicate'
+    creating OCEL 2.0 table 'event_copilot_work_finished_failure'
+    creating OCEL 2.0 table 'event_sub_issue_added'
+    creating OCEL 2.0 table 'event_unmarked_as_duplicate'
+    creating OCEL 2.0 table 'event_blocking_added'
+    creating OCEL 2.0 table 'event_sub_issue_removed'
+    creating OCEL 2.0 table 'event_issue_type_removed'
+    creating OCEL 2.0 table 'event_transferred'
+    creating OCEL 2.0 table 'event_head_ref_restored'
+    creating OCEL 2.0 table 'event_comment_deleted'
+    creating OCEL 2.0 table 'event_issue_type_changed'
+    creating OCEL 2.0 table 'event_added_to_project_v2'
+    creating OCEL 2.0 table 'event_removed_from_project_v2'
+    creating OCEL 2.0 table 'event_pinned'
+    creating OCEL 2.0 table 'event_locked'
+    creating OCEL 2.0 table 'event_unpinned'
+    creating OCEL 2.0 table 'event_unlocked'
+    creating OCEL 2.0 table 'object_issue'
+    creating OCEL 2.0 table 'object_user'
+    creating OCEL 2.0 table 'object_team'
+    creating OCEL 2.0 table 'object_commit'
+Exporting 'ocel2' from modeler\data\extended\events.duckdb to modeler\data\extended\events.sqlite...
+All done!
+{
+  "events": 119199,
+  "event_attribute_values": {
+    "label": 29422,
+    "author_association": 23543,
+    "source_issue": 6556,
+    "milestone": 4851,
+    "review_state": 3583
+  },
+  "board": {
+    "items_with_board_states": 5112,
+    "backward_moves": 1155,
+    "top_paths": [
+      [
+        "needs review",
+        2105
+      ],
+      [
+        "in progress > needs review",
+        491
+      ],
+      [
+        "ready > in progress > needs review",
+        429
+      ],
+      [
+        "backlog",
+        286
+      ],
+      [
+        "ready",
+        178
+      ],
+      [
+        "ready > needs review",
+        141
+      ]
+    ],
+    "label_values_in_export": 17832,
+    "review_states_in_export": {
+      "commented": 1604,
+      "approved": 1755,
+      "changes_requested": 208,
+      "dismissed": 16
+    }
+  }
+}

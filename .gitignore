@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+runs/
+# internal: the working documents, the analyses behind the report, the check results of each log's build
+modeler/*.md
+modeler/report/
+/*/results/
+# local only: earlier studies, retired scripts, PyStack't 0.1.0's output, a plain clone of the Modeler, a log in progress
+_archive/
+repos/camunda-modeler/
+kubernetes/

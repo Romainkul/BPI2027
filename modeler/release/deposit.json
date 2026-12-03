@@ -1,0 +1,68 @@
+{
+  "title": "BPI Challenge 2027: object-centric event log of camunda/camunda-modeler",
+  "version": "release candidate",
+  "resource_type": "dataset",
+  "description": "Object-centric event log (OCEL 2.0 and PyStack't's Stack't format) of all closed issues and pull requests of the public GitHub repository camunda/camunda-modeler, extracted with PyStack't, for the BPI Challenge 2027. Two variants: the full log, and a leak-safe log (with training and test logs) that shows nothing before it was known.",
+  "keywords": [
+    "process mining",
+    "object-centric process mining",
+    "OCEL 2.0",
+    "event log",
+    "BPI Challenge",
+    "GitHub",
+    "predictive process monitoring",
+    "data leakage"
+  ],
+  "source": "https://github.com/camunda/camunda-modeler",
+  "observation_utc": "2026-12-01T16:34:13.983140+00:00",
+  "work_items": 5707,
+  "extraction": {
+    "tool": "PyStack't",
+    "pystackt": {
+      "version": "0.1.0",
+      "commit": "5a561ecec24697edab9893d51d162017b51a6284",
+      "branch": "extraction-speed-and-richer-events",
+      "uncommitted_src_changes_sha256": null
+    },
+    "options": "defaults",
+    "functions": [
+      "get_github_log"
+    ]
+  },
+  "export": {
+    "tool": "PyStack't",
+    "pystackt": {
+      "version": "0.1.0",
+      "commit": "0d01dbb5d15100c4181b9a91b788fb3f7032c5c0",
+      "branch": "extraction-speed-and-richer-events",
+      "uncommitted_src_changes_sha256": null
+    },
+    "functions": [
+      "export_to_ocel2",
+      "export_to_promg"
+    ]
+  },
+  "related": [
+    "https://lienbosmans.github.io/pystackt/",
+    "https://www.ocel-standard.org/"
+  ],
+  "license": "to be decided by the organizers (see README, Reuse)",
+  "creators": [
+    {
+      "name": "<family name, given name of organizer 1>",
+      "affiliation": "<affiliation>",
+      "orcid": "<ORCID, optional>"
+    },
+    {
+      "name": "<family name, given name of organizer 2>",
+      "affiliation": "<affiliation>",
+      "orcid": "<ORCID, optional>"
+    },
+    {
+      "name": "<family name, given name of organizer 3>",
+      "affiliation": "<affiliation>",
+      "orcid": "<ORCID, optional>"
+    }
+  ],
+  "doi": "assigned by the repository at publication"
+}
