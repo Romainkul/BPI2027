@@ -5,9 +5,9 @@
   leak-safe  the same tables with every known leak removed, and their OCEL 2.0 export: nothing in it is shown before it
              was known, so a model or a time-based analysis cannot use the future through it.
 
-`build_variants` (run by `release.py variants`) reads <extraction>/events.duckdb and writes
-<out>/<variant>/<name>.duckdb and <name>.ocel.sqlite. Both OCEL files are made by PyStack't's own exporter, so
-`pystackt.export_to_ocel2` on a released DuckDB file reproduces the released OCEL file (checked by `reexport_identical`).
+`build_variants` (run by `release.py variants`) reads <extraction>/events.duckdb, an extraction of every item in any
+state with push records (see extraction/rebuild.OPTIONS), and writes <out>/<variant>/<name>.duckdb and
+<name>.ocel.sqlite. Both OCEL files are made by PyStack't's own exporter from the DuckDB file next to them.
 
 The leak-safe tables differ from the full ones as follows (`make_leak_safe`, then `renumber_in_time_order`):
   1. `author_association` (GitHub's value at extraction) is removed; `author_history` (as of the event) stays.
@@ -15,9 +15,8 @@ The leak-safe tables differ from the full ones as follows (`make_leak_safe`, the
      A commit is linked (qualifier `contains`) from the `merged` event of its pull request, where the commit list is
      final (a merge cannot be undone). `committed_by` (commit -> git identity) and the commit's attributes, with the git
      date as `committer_date`, are timed at the earliest such merge (a commit can be in several pull requests).
- 2b. Commits of pull requests never merged are left out (the full variant keeps every commit): a closing can be
-     followed by a reopening, so a commit list shown only at the last closing would tell a final closing from one that
-     will be reopened (17 pull requests were closed more than once).
+     Commits of pull requests never merged are left out: a closing can be followed by a reopening, so a commit list
+     shown at a closing would tell a final closing from one that will be reopened.
   3. Object-to-object relations that change over time (review requests, assignments, cross-references) are removed:
      OCEL 2.0 stores them without time. Their dated history stays in the events (`review_requested`, `assigned`,
      `cross-referenced`, ...) and in tables/object-relations-dated.csv. `created` and `committed_by` stay: they hold
@@ -25,40 +24,27 @@ The leak-safe tables differ from the full ones as follows (`make_leak_safe`, the
   4. Links from `pushed` events (qualifier `head`) and `referenced` events (qualifier `commit`) to commit objects are
      removed: such a link exists only when the commit survived into a final commit list, so its absence reveals a later
      rewrite. The SHAs stay as attributes (`after_sha`, `commit_id`).
-  5. Titles stay only with their dated history (live extractions keep the titles before and after every rename);
-     without it the title is removed, as it would be the title at extraction, stamped from the opening.
-  6. The attributes of `external_issue` that are values at extraction (`title`, `state`, `closed_at`, `merged_at`) are
+  5. The attributes of `external_issue` that are values at extraction (`title`, `state`, `closed_at`, `merged_at`) are
      removed.
-  7. The export copies PyStack't leaves inside the DuckDB file (schemas `ocel2`, `promg`) are not shipped (either
+  6. The export copies PyStack't leaves inside the DuckDB file (schemas `ocel2`, `promg`) are not shipped (either
      variant).
-  9. `pushed` events made while their pull request was closed are removed. PyStack't gives a pull request the updates
-     of its branch up to its last closing, so an update between a closing and a reopening is there only if the pull
-     request is reopened later. (Logs with push records only; the updates before the opening stay, as they are known
-     once the pull request exists.)
- 10. Cross-references made by an item of this repository that is not in the log are removed, with that item's
-     `external_issue` object. The log holds the items closed at extraction, so such an item was still open then (117
-     of 119 in this log; GitHub's listing of 1 December 2026 lacks the other two): the type of the source object would
-     tell the mentioning item's state at extraction.
- 11. `reviewed` events whose `review_state` is `dismissed` are removed. GitHub reports a review's state at extraction,
-     so a review dismissed later shows `dismissed` from its submission; its state at submission was not recorded, and
-     an empty value would mark the later dismissal just the same.
-  8. Ids follow time. PyStack't numbers every row of every table from one counter while it works through the items one
-     by one, so an item's ids form one block whose size is its whole history, future included (in this log the gap
-     between two items' first event ids has a rank correlation of 0.96 with the item's number of events), and rows are
-     stored in that order. The leak-safe variant numbers all rows anew in one sequence (SEQUENCE): types, attributes
-     and qualifiers by name; objects by the time of their initial row (ties by a hash of their key); their attribute
+  7. Ids follow time. PyStack't numbers every row of every table from one counter while it works through the items one
+     by one, so an item's ids form one block whose size is its whole history, future included, and rows are stored in
+     that order. The leak-safe variant numbers all rows anew in one sequence (SEQUENCE): types, attributes and
+     qualifiers by name; objects by the time of their initial row (ties by a hash of their key); their attribute
      values; events by time (ties in the original order, which is GitHub's within an item); the rows that belong to an
      event; object-to-object rows by time. Every table is stored in id order. Its ids therefore differ from the full
      variant's: join the two by the objects' own keys (`number`, `sha`, `id`, `url`).
 
-The numbers follow the order in which the leaks were found; fix 8 is applied last. Before it, `check_commits` checks
-fixes 2 and 2b against the full variant; after it, `fingerprint` (independent of ids) checks that the content is
-unchanged and `ids_out_of_time_order` that ids follow time.
+Fix 7 is applied last. Before it, `check_commits` checks fix 2 against the full variant; after it, `fingerprint`
+(independent of ids) checks that the content is unchanged and `ids_out_of_time_order` that ids follow time. Titles
+(dated by their renames), review states (as submitted) and branch updates (only while the pull request is open) need no
+fix: PyStack't records them as they were known; the audit checks that they stay so.
 
 `audit` checks every file of a release folder for these leaks: `ok`, `labelled` (a documented leak of the full
 variant) or `LEAK`.
 
-  python -B scripts/release/leaksafe.py audit modeler/release [--name modeler] [--out <file.json>]
+  python -B scripts/release/leaksafe.py audit modeler/release --name modeler [--out <file.json>]
 """
 import sys as _sys
 from pathlib import Path as _Path
@@ -71,7 +57,7 @@ import shutil
 import sqlite3
 import tempfile
 
-from common import background_resources
+from common import background_resources, event_times
 
 background_resources()
 import duckdb
@@ -79,10 +65,14 @@ import duckdb
 STATIC_RELATIONS = ("created", "committed_by")        # hold from the moment their source exists
 SURVIVAL_LINKS = ("head", "commit")                    # E2O to a commit object that exists only if the commit survived
 EXTRACTION_TIME_ATTRIBUTES = {"external_issue": ("title", "state", "closed_at", "merged_at")}
-HISTORY_EVENTS = ("created", "commented", "reviewed")
+# author_history: the event types that get a value (with the qualifier of the account whose standing it is), and the
+# actions on someone else's item that make a maintainer
+HISTORY_EVENTS = {"created": "created", "commented": "actor", "reviewed": "actor"}
+MAINTAINER_ACTIONS = ("merged", "closed", "reopened", "labeled", "unlabeled", "assigned", "unassigned", "review_requested",
+                      "review_request_removed", "milestoned", "demilestoned", "marked_as_duplicate", "locked")
 EXPORT_COPIES = ("ocel2", "promg")
 CONTAINS_TEXT = "commit in the final commit list of the pull request this event merges"
-REMOVED_TYPES = ("committed", "pushed", "reviewed", "cross-referenced")   # fixes 2, 9, 11, 10
+REMOVED_TYPES = ("committed",)   # fix 2
 ID_TABLES = ("events", "objects", "event_to_object", "object_to_object", "event_attribute_values", "object_attribute_values",
              "event_attributes", "object_attributes", "event_types", "object_types", "relation_qualifiers",
              "event_to_object_attribute_value")
@@ -99,25 +89,16 @@ LEAK_PRONE = [
      "timed at the git date, before the commit reached GitHub", "timed at the earliest merge that lists it (its final commit list)"),
     ("object_object", "assignee, requested_reviewer, requested_team, referenced_by",
      "undated in OCEL 2.0: every relation ever made looks as if it held from the start", "removed; dated in the events and tables"),
-    ("object issue", "title", "the title at extraction, stamped from the opening (when the log has no title history)",
-     "dated title history, or removed"),
     ("event_object", "head (pushed), commit (referenced)",
      "the link exists only when the commit survived into a final commit list", "removed; the SHAs stay as attributes"),
-    ("event type pushed", "updates made while the pull request was closed",
-     "assigned only when the pull request is reopened later (updates are assigned up to the last closing)", "removed"),
     ("object external_issue", "title, state, closed_at, merged_at", "values at extraction", "removed"),
-    ("object external_issue of this repository, and its cross-references", "the object type",
-     "an item of this repository is an external_issue when it is not in the log, that is, still open at extraction",
-     "removed with their cross-referenced events"),
-    ("event type reviewed", "review_state dismissed",
-     "the state at extraction: a review dismissed later shows dismissed from its submission", "removed (state at submission unknown)"),
     ("object user", "login, type, url", "values at extraction (no outcome information found)", "kept in both variants"),
     ("every table", "ids (ocel_id) and the order of rows",
      "extraction order, item by item: an item's ids form one block whose size reflects its whole history",
      "numbered anew in time order (ids differ from the full variant)"),
 ]
 
-# Fix 8. table -> {column: the table whose new ids it takes}
+# Fix 7. table -> {column: the table whose new ids it takes}
 REMAP = {
     "object_types": {"id": "object_types"},
     "event_types": {"id": "event_types"},
@@ -134,7 +115,7 @@ REMAP = {
     "event_to_object_attribute_value": {"id": "event_to_object_attribute_value", "event_id": "events",
                                         "object_attribute_value_id": "object_attribute_values", "qualifier_id": "relation_qualifiers"},
 }
-# Fix 8. The order of the new sequence: (table, rows with their sort keys, order)
+# Fix 7. The order of the new sequence: (table, rows with their sort keys, order)
 SEQUENCE = [
     ("object_types", "select id as old, description as k from main.object_types", "k, old"),
     ("event_types", "select id as old, description as k from main.event_types", "k, old"),
@@ -167,7 +148,7 @@ def connect(db, read_only=False):
 
 # ---------------- copies and exports -------------------------------------------------------------------------------
 def compact_copy(src, dst):
-    """Copy a DuckDB file without PyStack't's export copies (fix 7), into a new file that holds no deleted rows."""
+    """Copy a DuckDB file without PyStack't's export copies (fix 6), into a new file that holds no deleted rows."""
     dst = Path(dst)
     dst.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -225,26 +206,6 @@ def order_rows(sqlite_path):
     s.execute("commit")
     s.execute("vacuum")
     s.close()
-
-
-def ocel_rows(sqlite_path):
-    """Every table of an OCEL file as a multiset of rows."""
-    s = sqlite3.connect(f"file:{Path(sqlite_path).as_posix()}?mode=ro", uri=True)
-    tables = [t for (t,) in s.execute("select name from sqlite_master where type = 'table' order by name")]
-    rows = {}
-    for t in tables:   # columns by name, so that the comparison is about content
-        columns = sorted(r[1] for r in s.execute(f'pragma table_info("{t}")'))
-        rows[t] = Counter(s.execute(f'select {", ".join(chr(34) + c + chr(34) for c in columns)} from "{t}"').fetchall())
-    s.close()
-    return rows
-
-
-def reexport_identical(db, sqlite_path):
-    """Does PyStack't's export of the DuckDB file give the OCEL file? Returns the tables that differ (empty: identical)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        again = export_ocel(db, Path(tmp) / "again.sqlite")
-        a, b = ocel_rows(sqlite_path), ocel_rows(again)
-    return sorted(set(a) ^ set(b)) + sorted(t for t in set(a) & set(b) if a[t] != b[t])
 
 
 # ---------------- helpers on the Stack't tables --------------------------------------------------------------------
@@ -311,18 +272,6 @@ def drop_object_attribute(c, object_type, name):
     return n
 
 
-def delete_events(c, ids):
-    """Remove events with everything that hangs on them. Returns how many."""
-    if ids:
-        c.execute("create temp table gone (id bigint)")
-        c.executemany("insert into gone values (?)", [(e,) for e in sorted(ids)])
-        for table in ("event_attribute_values", "event_to_object_attribute_value", "event_to_object"):
-            c.execute(f"delete from main.{table} where event_id in (select id from gone)")
-        c.execute("delete from main.events where id in (select id from gone)")
-        c.execute("drop table gone")
-    return len(ids)
-
-
 def remove_orphans(c):
     """Objects that no event and no relation reaches any more."""
     orphans = c.execute("""select o.id, t.description from main.objects o join main.object_types t on t.id = o.object_type_id
@@ -338,9 +287,52 @@ def remove_orphans(c):
 
 
 # ---------------- transformations ----------------------------------------------------------------------------------
+def author_history(ocel_sqlite):
+    """{ocel event id: author_history} for the HISTORY_EVENTS: the author's standing as of the event, from earlier events
+    of the log only: `maintainer` (acted on someone else's item, MAINTAINER_ACTIONS), `contributor` (authored a merged
+    pull request), `returning` (opened an issue or pull request), `first-time`."""
+    s = sqlite3.connect(f"file:{Path(ocel_sqlite).as_posix()}?mode=ro", uri=True)
+    users = {o for (o,) in s.execute("select ocel_id from object where ocel_type = 'user'")}
+    tables = dict(s.execute("select ocel_type, ocel_type_map from event_map_type"))
+    author, first_open, first_merge, first_maint = {}, {}, {}, {}
+    created = {}
+    for e, t, o in s.execute("""select c.ocel_id, c.ocel_time, eo.ocel_object_id from event_created c
+                                join event_object eo on eo.ocel_event_id = c.ocel_id and eo.ocel_qualifier = 'created'"""):
+        created.setdefault(e, [t, None, None])[1 if o in users else 2] = o
+    for t, user, item in created.values():
+        author[item] = user
+        if user:
+            first_open[user] = min(first_open.get(user, t), t)
+
+    def earliest(d, k, t):
+        d[k] = min(d.get(k, t), t)
+    for t, item in s.execute("""select m.ocel_time, eo.ocel_object_id from event_merged m join event_object eo
+                                on eo.ocel_event_id = m.ocel_id and eo.ocel_qualifier = 'timeline_event'"""):
+        if author.get(item):
+            earliest(first_merge, author[item], t)
+    for et in MAINTAINER_ACTIONS:
+        if et not in tables:
+            continue
+        for t, item, actor in s.execute(f"""select x.ocel_time, i.ocel_object_id, a.ocel_object_id from 'event_{tables[et]}' x
+                join event_object i on i.ocel_event_id = x.ocel_id and i.ocel_qualifier = 'timeline_event'
+                join event_object a on a.ocel_event_id = x.ocel_id and a.ocel_qualifier = 'actor'"""):
+            if actor != author.get(item):
+                earliest(first_maint, actor, t)
+    values = {}
+    for et, qual in HISTORY_EVENTS.items():
+        for e, t, user in s.execute(f"""select x.ocel_id, x.ocel_time, eo.ocel_object_id from 'event_{tables[et]}' x
+                join event_object eo on eo.ocel_event_id = x.ocel_id and eo.ocel_qualifier = ?""", (qual,)):
+            if user not in users:
+                continue
+            before = lambda d: d.get(user, "9999") < t
+            values[e] = ("maintainer" if before(first_maint) else "contributor" if before(first_merge)
+                         else "returning" if before(first_open) else "first-time")
+    s.close()
+    return values
+
+
 def add_author_history(db, values):
-    """Add `author_history` ({event id: value}, see release.author_history) to the `created`, `commented` and
-    `reviewed` events of a DuckDB file."""
+    """Add `author_history` ({event id: value}, see `author_history`) to the HISTORY_EVENTS of a DuckDB file."""
     with connect(db) as c:
         ids = Ids(c)
         c.execute("begin")
@@ -405,17 +397,23 @@ def commit_facts(c):
     return {"events": set(per), "contains": contains, "committed_by": committed_by, "git_date": git_date}
 
 
+def first_merges(f, close):
+    """Commit -> the time of the earliest merge that lists it, and the (merged pull request, commit) pairs."""
+    linked = {(p, cm) for p, cm in f["contains"] if p in close}
+    first = {}
+    for p, cm in linked:
+        first[cm] = min(first.get(cm, close[p][1]), close[p][1])
+    return first, linked
+
+
 def commits_known_at_merge(c, ids):
-    """Fixes 2 and 2b. Returns counts."""
+    """Fix 2. Returns counts."""
     ct = type_id(c, "event_types", "committed")
     if ct is None:
         return {"changed": False}
     f = commit_facts(c)
     close = merges(c)
-    linked = {(p, cm) for p, cm in f["contains"] if p in close}
-    first = {}
-    for p, cm in linked:
-        first[cm] = min(first.get(cm, close[p][1]), close[p][1])
+    first, linked = first_merges(f, close)
     q_contains, q_by = qualifier(c, ids, "contains"), qualifier(c, ids, "committed_by")
     e2o = [(ids(), close[p][0], cm, q_contains, CONTAINS_TEXT) for p, cm in sorted(linked)]
     o2o = [(ids(), cm, u, q_by, first[cm], "committed by") for cm, u in sorted(f["committed_by"]) if cm in first]
@@ -466,26 +464,8 @@ def drop_survival_links(c):
     return rows
 
 
-def title_history_complete(c):
-    """(renamed events, renamed events with both titles): a title history exists when every rename has both."""
-    return c.execute("""select count(*), count(*) filter (where n = 2) from (
-            select e.id, count(distinct a.description) filter (where a.description in ('title_from', 'title_to')) as n
-            from main.events e join main.event_types t on t.id = e.event_type_id and t.description = 'renamed'
-            left join main.event_attribute_values v on v.event_id = e.id left join main.event_attributes a on a.id = v.event_attribute_id
-            group by e.id)""").fetchone()
-
-
-def titles(c):
-    """Fix 5."""
-    renamed, complete = title_history_complete(c)
-    if renamed == complete:
-        return {"renamed_events": renamed, "title_history": True, "titles_removed": 0}
-    return {"renamed_events": renamed, "renamed_with_both_titles": complete, "title_history": False,
-            "titles_removed": drop_object_attribute(c, "issue", "title") or 0}
-
-
 def drop_extraction_time_attributes(c):
-    """Fix 6. Returns the values removed per attribute."""
+    """Fix 5. Returns the values removed per attribute."""
     removed = {}
     for typ, names in EXTRACTION_TIME_ATTRIBUTES.items():
         for name in names:
@@ -495,82 +475,9 @@ def drop_extraction_time_attributes(c):
     return removed
 
 
-def closed_periods(c):
-    """Item object id -> [(closing time, next reopening time or None)], from the timeline's closings and reopenings."""
-    rows = c.execute("""select l.object_id, e.timestamp, t.description
-            from main.events e join main.event_types t on t.id = e.event_type_id and t.description in ('closed', 'reopened')
-            join main.event_to_object l on l.event_id = e.id
-            join main.relation_qualifiers q on q.id = l.qualifier_id and q.description = 'timeline_event'
-            order by l.object_id, e.timestamp, e.id""").fetchall()
-    periods = {}
-    for o, ts, typ in rows:
-        ps = periods.setdefault(o, [])
-        if typ == "closed" and (not ps or ps[-1][1] is not None):
-            ps.append((ts, None))
-        elif typ == "reopened" and ps and ps[-1][1] is None:
-            ps[-1] = (ps[-1][0], ts)
-    return periods
-
-
-def pushes_while_closed(c):
-    """Fix 9: `pushed` event ids made while their item was closed (after a closing and before the next reopening)."""
-    if type_id(c, "event_types", "pushed") is None:
-        return []
-    periods = closed_periods(c)
-    rows = c.execute("""select e.id, e.timestamp, l.object_id
-            from main.events e join main.event_types t on t.id = e.event_type_id and t.description = 'pushed'
-            join main.event_to_object l on l.event_id = e.id
-            join main.relation_qualifiers q on q.id = l.qualifier_id and q.description = 'timeline_event'""").fetchall()
-    return sorted({e for e, ts, o in rows if any(ts > a and (b is None or ts < b) for a, b in periods.get(o, []))})
-
-
-def repository(c):
-    """owner/name of the log's repository, from the timeline addresses of its items."""
-    row = c.execute("""select v.attribute_value from main.object_attribute_values v join main.object_attributes a
-        on a.id = v.object_attribute_id and a.description = 'timeline_url' limit 1""").fetchone()
-    return row[0].split("/repos/")[1].split("/issues/")[0] if row else None
-
-
-def mentions_by_items_not_in_log(c):
-    """(event ids, object ids): `cross-referenced` events whose source is an `external_issue` of the log's own repository."""
-    objects = [o for (o,) in c.execute("""select o.id from main.objects o join main.object_types t on t.id = o.object_type_id
-        and t.description = 'external_issue' join main.object_attribute_values v on v.object_id = o.id
-        join main.object_attributes a on a.id = v.object_attribute_id and a.description = 'repository'
-        where v.attribute_value = ?""", [repository(c)]).fetchall()]
-    if not objects:
-        return [], []
-    events = [e for (e,) in c.execute(f"""select distinct l.event_id from main.event_to_object l
-        where l.object_id in ({", ".join(map(str, objects))})""").fetchall()]
-    return events, objects
-
-
-def drop_mentions_by_items_not_in_log(c):
-    """Fix 10. Returns counts."""
-    events, objects = mentions_by_items_not_in_log(c)
-    types = dict(c.execute(f"""select t.description, count(*) from main.events e join main.event_types t on t.id = e.event_type_id
-        where e.id in ({", ".join(map(str, events)) or "null"}) group by 1""").fetchall())
-    delete_events(c, events)
-    if objects:   # with their relations (an external item's author is a `created` relation) and attribute values
-        ids = ", ".join(map(str, objects))
-        c.execute(f"delete from main.object_to_object where source_object_id in ({ids}) or target_object_id in ({ids})")
-        c.execute(f"""delete from main.event_to_object_attribute_value where object_attribute_value_id in
-            (select id from main.object_attribute_values where object_id in ({ids}))""")
-        c.execute(f"delete from main.object_attribute_values where object_id in ({ids})")
-        c.execute(f"delete from main.objects where id in ({ids})")
-    return {"events": types, "objects": len(objects)}
-
-
-def dismissed_reviews(c):
-    """Fix 11: `reviewed` event ids whose review_state is `dismissed`."""
-    return [e for (e,) in c.execute("""select v.event_id from main.event_attribute_values v
-        join main.event_attributes a on a.id = v.event_attribute_id and a.description = 'review_state'
-        join main.event_types t on t.id = a.event_type_id and t.description = 'reviewed'
-        where v.attribute_value = 'dismissed'""").fetchall()]
-
-
-# ---------------- ids in time order (fix 8) ------------------------------------------------------------------------
+# ---------------- ids in time order (fix 7) ------------------------------------------------------------------------
 def renumber_in_time_order(c):
-    """Fix 8, on an open connection. Returns rows per table."""
+    """Fix 7, on an open connection. Returns rows per table."""
     offset, counts = 0, {}
     for table, rows, order in SEQUENCE:
         c.execute(f"""create or replace temp table m_{table} as
@@ -655,29 +562,26 @@ def ids_out_of_time_order(c):
 
 # ---------------- the two variants ---------------------------------------------------------------------------------
 def make_leak_safe(db):
-    """Apply fixes 1-6 and 9-11 to a DuckDB file in place. Returns what each fix changed."""
+    """Apply fixes 1-5 to a DuckDB file in place. Returns what each fix changed."""
     with connect(db) as c:
         ids = Ids(c)
         c.execute("begin")
         report = {"author_association_values_removed": drop_author_association(c),                # 1
-                  "commits": commits_known_at_merge(c, ids),                                        # 2, 2b
-                  "pushes_while_closed_removed": delete_events(c, pushes_while_closed(c)),          # 9
-                  "mentions_by_items_not_in_log_removed": drop_mentions_by_items_not_in_log(c),     # 10
-                  "dismissed_reviews_removed": delete_events(c, dismissed_reviews(c)),              # 11
+                  "commits": commits_known_at_merge(c, ids),                                        # 2
                   "relations_removed": keep_static_relations(c),                                    # 3
                   "survival_links_removed": drop_survival_links(c),                                 # 4
-                  "titles": titles(c),                                                              # 5
-                  "extraction_time_attributes_removed": drop_extraction_time_attributes(c)}         # 6
+                  "extraction_time_attributes_removed": drop_extraction_time_attributes(c)}         # 5
         report["orphan_objects_removed"] = remove_orphans(c)
         c.execute("commit")
     return report
 
 
-def build_variants(folder, out, name, history):
-    """<out>/full and <out>/leak-safe, each with <name>.duckdb and <name>.ocel.sqlite. `history`: author_history values.
+def build_variants(folder, out, name):
+    """<out>/full and <out>/leak-safe, each with <name>.duckdb and <name>.ocel.sqlite, from an extraction folder.
     Returns what each variant changed, and `checks`: the commit invariants (compared before the leak-safe ids change)
     and the renumbering (same content, ids in time order)."""
     report = {"checks": {}}
+    history = author_history(Path(folder) / "ocel.sqlite")
     with tempfile.TemporaryDirectory() as tmp:
         works = {}
         for variant in ("full", "leak-safe"):
@@ -696,9 +600,6 @@ def build_variants(folder, out, name, history):
                     after, order = fingerprint(c), ids_out_of_time_order(c)
                 report["checks"]["renumbering"] = {"content_unchanged": before == after, "out_of_time_order": order,
                                                    "fingerprint": {k: v[0] for k, v in after.items()}}
-            else:
-                with connect(work, read_only=True) as c:
-                    r["ids_out_of_time_order"] = ids_out_of_time_order(c)
             compact_copy(work, target / f"{name}.duckdb")
             export_ocel(target / f"{name}.duckdb", target / f"{name}.ocel.sqlite")
             report[variant] = r
@@ -709,7 +610,7 @@ def build_variants(folder, out, name, history):
 
 # ---------------- checks -------------------------------------------------------------------------------------------
 def check_commits(full_db, safe_db):
-    """Invariants of fixes 2 and 2b (and the event counts of fixes 9-11), comparing the two DuckDB files."""
+    """Invariants of fix 2, comparing the two DuckDB files."""
     with connect(full_db, read_only=True) as a, connect(safe_db, read_only=True) as b:
         f = commit_facts(a)
         close = merges(a)
@@ -722,40 +623,26 @@ def check_commits(full_db, safe_db):
         by = set(b.execute("""select o.source_object_id, o.target_object_id from main.object_to_object o
             join main.relation_qualifiers q on q.id = o.qualifier_id and q.description = 'committed_by'""").fetchall())
         kept = {cm for _, cm in expected}
-        first = {}
-        for p, cm in f["contains"]:
-            if p in close:
-                first[cm] = min(first.get(cm, close[p][1]), close[p][1])
+        first, _ = first_merges(f, close)
         attr_times = b.execute("""select v.object_id, min(v.timestamp), max(v.timestamp), count(*), count(distinct a.description)
             from main.object_attribute_values v join main.object_attributes a on a.id = v.object_attribute_id
             join main.objects o on o.id = v.object_id join main.object_types t on t.id = o.object_type_id and t.description = 'commit'
             group by 1""").fetchall()
         dates = dict(b.execute("""select v.object_id, v.attribute_value from main.object_attribute_values v
             join main.object_attributes a on a.id = v.object_attribute_id and a.description = 'committer_date'""").fetchall())
-        merge_events = set(b.execute("select e.id from main.events e join main.event_types t on t.id = e.event_type_id and t.description = 'merged'").fetchall())
-        shared = lambda pairs: sum(1 for n in Counter(cm for _, cm in pairs).values() if n > 1)
         res = {
             "no_committed_events_left": "committed" not in tb,
             "other_event_types_unchanged": {k: v for k, v in ta.items() if k not in REMOVED_TYPES} ==
                 {k: v for k, v in tb.items() if k not in REMOVED_TYPES},
             "every_contains_link_on_the_merge": links == expected,
-            "contains_links_only_on_merged_events": all((e,) in merge_events for e, _ in links),
             "committed_by_matches": by == {(cm, u) for cm, u in f["committed_by"] if cm in kept},
             "commit_attributes_timed_at_first_merge": all(lo == hi == first.get(o) for o, lo, hi, n, k in attr_times),
             "one_value_per_commit_attribute": all(n == k for o, lo, hi, n, k in attr_times),
             "committer_date_is_the_earliest_git_date": all(dates.get(cm) == f["git_date"][cm].strftime("%Y-%m-%d %H:%M:%S") for cm in kept),
-            "pushed_events_less_those_while_closed": tb.get("pushed", 0) == ta.get("pushed", 0) - len(pushes_while_closed(a)),
-            "reviewed_events_less_the_dismissed": tb.get("reviewed", 0) == ta.get("reviewed", 0) - len(dismissed_reviews(a)),
-            "cross_references_less_those_by_items_not_in_log": tb.get("cross-referenced", 0) ==
-                ta.get("cross-referenced", 0) - len(mentions_by_items_not_in_log(a)[0]),
-            "no_external_issue_of_this_repository_left": not mentions_by_items_not_in_log(b)[1],
-            "commits_in_several_merged_pull_requests": {"full": shared({(p, cm) for p, cm in f["contains"] if p in close}),
-                                                        "leak_safe": shared(links)},
             "counts": {"committed_events": len(f["events"]), "contains_links": len(links), "committed_by": len(by),
                        "commits": len(kept), "pull_requests_with_commits": len({p for p, _ in f["contains"]}),
                        "merged_pull_requests_with_commits": len({p for p, _ in f["contains"] if p in close})}}
-    several = res["commits_in_several_merged_pull_requests"]
-    res["all_passed"] = all(v for k, v in res.items() if isinstance(v, bool)) and several["full"] == several["leak_safe"]
+    res["all_passed"] = all(v for v in res.values() if isinstance(v, bool))
     return res
 
 
@@ -765,10 +652,9 @@ def closings_by_finality(s, emap):
     carry, or only the others, tells a model at the closing whether the item will be reopened."""
     if "closed" not in emap:
         return [], 0
-    times = " union all ".join(f"select ocel_id, ocel_time from 'event_{m}'" for m in emap.values())
     rows = s.execute(f"""select eo.ocel_object_id, e.ocel_id, e.ocel_type, t.ocel_time from event e
         join event_object eo on eo.ocel_event_id = e.ocel_id and eo.ocel_qualifier = 'timeline_event'
-        join ({times}) t on t.ocel_id = e.ocel_id where e.ocel_type in ('closed', 'reopened', 'pushed')
+        join ({event_times(emap.values())}) t on t.ocel_id = e.ocel_id where e.ocel_type in ('closed', 'reopened', 'pushed')
         order by eo.ocel_object_id, t.ocel_time, e.ocel_id""").fetchall()
     per = {}
     for o, e, typ, ts in rows:
@@ -803,9 +689,8 @@ def order_out_of_time(s, emap, omap):
     each `event_<type>` table and in `event_object`; objects other than commits by `ocel_id` and by their stored order
     in each `object_<type>` table, against the time of their initial row (a commit of a training or test log is timed
     at its first link in that log, later than its id says)."""
-    times = " union all ".join(f"select ocel_id, ocel_time from 'event_{m}'" for m in emap.values())
     s.execute("drop table if exists temp.et")
-    s.execute(f"create temp table et as {times}")
+    s.execute(f"create temp table et as {event_times(emap.values())}")
     s.execute("create index temp.et_id on et(ocel_id)")
     late = lambda sql: s.execute(f"""select count(*) from (select t, max(t) over (order by k rows between unbounded preceding
                                      and 1 preceding) as before from ({sql})) where t < before""").fetchone()[0]
@@ -819,6 +704,18 @@ def order_out_of_time(s, emap, omap):
             "objects by id": late(f"select cast(ocel_id as integer) as k, ocel_time as t from ({first})") if first else 0,
             "object tables by stored order": sum(late(f"""select rowid as k, ocel_time as t from 'object_{m}'
                                                           where ocel_changed_field is null""") for t, m in omap.items() if t != "commit")}
+
+
+def early_commits(s):
+    """{commit ocel_id: time of its first link} for the commits of an open OCEL file whose initial row is earlier."""
+    emap = dict(s.execute("select ocel_type, ocel_type_map from event_map_type"))
+    omap = dict(s.execute("select ocel_type, ocel_type_map from object_map_type"))
+    if "commit" not in omap:
+        return {}
+    return dict(s.execute(f"""with t as ({event_times(emap.values())}),
+        first as (select eo.ocel_object_id as o, min(t.ocel_time) as t from event_object eo join t on t.ocel_id = eo.ocel_event_id group by 1)
+        select c.ocel_id, f.t from 'object_{omap['commit']}' c join first f on f.o = c.ocel_id
+        where c.ocel_changed_field is null and c.ocel_time < f.t"""))
 
 
 def audit_ocel(path):
@@ -847,20 +744,9 @@ def audit_ocel(path):
         found["titles without their history"] = ""
     fut = [f"{t}.{a}" for t, names in EXTRACTION_TIME_ATTRIBUTES.items() if t in omap for a in names if a in cols(f"object_{omap[t]}")]
     found["values at extraction of items in other repositories"] = ", ".join(fut)
-    if "commit" in omap:
-        times = " union all ".join(f"select ocel_id, ocel_time from 'event_{m}'" for m in emap.values())
-        early = s.execute(f"""with t as ({times}),
-            first as (select eo.ocel_object_id as o, min(t.ocel_time) as t from event_object eo join t on t.ocel_id = eo.ocel_event_id group by 1)
-            select count(*) from 'object_{omap['commit']}' c join first f on f.o = c.ocel_id
-            where c.ocel_changed_field is null and c.ocel_time < f.t""").fetchone()[0]
-        found["commits timed before any event links them"] = f"{early:,} commits" if early else ""
+    early = len(early_commits(s))
+    found["commits timed before any event links them"] = f"{early:,} commits" if early else ""
     found["ids or row order in extraction order"] = ", ".join(f"{k} {v:,}" for k, v in order_out_of_time(s, emap, omap).items() if v)
-    if "external_issue" in omap and "repository" in cols(f"object_{omap['external_issue']}") and "timeline_url" in cols(f"object_{omap['issue']}"):
-        url = s.execute(f"select timeline_url from 'object_{omap['issue']}' where timeline_url is not null limit 1").fetchone()
-        repo = url[0].split("/repos/")[1].split("/issues/")[0] if url else None
-        own = s.execute(f"select count(*) from 'object_{omap['external_issue']}' where ocel_changed_field is null and repository = ?",
-                        (repo,)).fetchone()[0]
-        found["external_issue objects of the log's own repository (items not closed at extraction)"] = f"{own:,} objects" if own else ""
     if "reviewed" in emap and "review_state" in cols(f"event_{emap['reviewed']}"):
         d = s.execute(f"select count(*) from 'event_{emap['reviewed']}' where review_state = 'dismissed'").fetchone()[0]
         found["review states at extraction (dismissed)"] = f"{d:,} events" if d else ""
@@ -871,7 +757,7 @@ def audit_ocel(path):
     return found
 
 
-def audit(folder, name="modeler"):
+def audit(folder, name):
     """Every known leak in a release folder. Returns rows {variant, file, check, result}: `ok`; for the full variant
     a found leak is `labelled` (expected, documented); anywhere else it is `LEAK`."""
     folder = Path(folder)
@@ -919,7 +805,7 @@ if __name__ == "__main__":
     sub = p.add_subparsers(dest="command", required=True)
     au = sub.add_parser("audit", help="every known leak in a release folder")
     au.add_argument("folder", type=Path)
-    au.add_argument("--name", default="modeler")
+    au.add_argument("--name", required=True)
     au.add_argument("--out", type=Path)
     a = p.parse_args()
     res = audit(a.folder, a.name)

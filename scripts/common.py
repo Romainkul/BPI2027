@@ -1,6 +1,6 @@
 """Shared helpers without third-party imports (usable from the PM4Py environment too): idle priority and one thread for
-the current process, the DuckDB retry, which accounts are automated, the GitHub token, and the step runner of the two
-run.py scripts.
+the current process, the DuckDB retry, the event times of an OCEL file, which accounts are automated, the GitHub token,
+and the step runner of the two run.py scripts.
 """
 import ctypes
 from datetime import datetime, timezone
@@ -52,6 +52,11 @@ def resilient_duckdb():
     return patch.object(duckdb, "connect", wrapped)
 
 
+def event_times(maps):
+    """SQL: (ocel_id, ocel_time) of every event of an OCEL 2.0 file, from its `event_<type>` tables (`maps`: the suffixes)."""
+    return " union all ".join(f"select ocel_id, ocel_time from 'event_{m}'" for m in maps)
+
+
 def automated(login, github_type):
     """(flag, reason): flag is 'yes', 'likely', 'suspected' or None for a person."""
     login = login or ""
@@ -61,7 +66,7 @@ def automated(login, github_type):
         return "yes", "curated: " + CURATED[login]
     if login in SUSPECTED:
         return "suspected", SUSPECTED[login]
-    if re.search(r"(\[bot\]|[-_]bot$)", login, re.I):
+    if re.search(r"(\[bot\]|[-_]bot$|[-_]robot$)", login, re.I):
         return "likely", "login pattern"
     return None, None
 

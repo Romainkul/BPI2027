@@ -1,8 +1,8 @@
 """Read a log into per-item traces: either an extraction folder (events.duckdb, ocel.sqlite, source.json.gz) or a
 variant of the release package (`full/` or `leak-safe/`: <name>.duckdb and <name>.ocel.sqlite), whose item headers
-(kind, GitHub's opening and closing times) and listing of open items come from the extraction folder it was built from
-(--extraction). All datetimes are UTC."""
-from collections import Counter, defaultdict
+(kind, state, GitHub's opening, closing and merge times) come from the extraction folder it was built from (--extraction).
+All datetimes are UTC."""
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import gzip
@@ -36,7 +36,7 @@ class Event:
 class LogFiles:
     db: Path           # the Stack't DuckDB file
     ocel: Path         # its OCEL 2.0 export
-    extraction: Path   # the extraction folder: source.json.gz (item headers), inventory.json.gz, manifest.json
+    extraction: Path   # the extraction folder: source.json.gz (item headers), manifest.json
     variant: str       # "extraction", or the release variant's folder name ("full", "leak-safe")
 
 
@@ -56,14 +56,14 @@ def log_files(folder, extraction=None):
 
 def add_log_arguments(parser):
     parser.add_argument("folder", type=Path, help="extraction folder, or a release variant (modeler/release/full or leak-safe)")
-    parser.add_argument("--extraction", type=Path, help="the extraction folder a release variant was built from (default: modeler/data)")
+    parser.add_argument("--extraction", type=Path, help="the extraction folder a release variant was built from")
 
 
 class Study:
     def __init__(self, folder, *, extraction=None):
         folder = Path(folder)
         self.folder = folder
-        self.files = log_files(folder, extraction or ("modeler/data" if not (folder/"events.duckdb").exists() else None))
+        self.files = log_files(folder, extraction)
         self.db, self.sqlite = self.files.db, self.files.ocel
         self.source = json.loads(gzip.decompress((self.files.extraction/"source.json.gz").read_bytes()))
         self.items = {i["header"]["number"]:i for i in self.source["items"]}
@@ -97,7 +97,7 @@ class Study:
                     self.traces[n].append(self.events[eid])
         for rows in self.traces.values():
             rows.sort(key=lambda e:(e.time or datetime.min,e.id))
-        self.complete = {n for n,i in self.items.items() if i.get("timeline_complete") and self.traces[n]}
+        self.complete = {n for n in self.items if str(n) not in self.source["skipped"]}   # the items in the log
 
     def header(self, n):
         return self.items[n]["header"]
@@ -115,12 +115,6 @@ class Study:
         return None
 
 
-def distribution(values):
-    import statistics
-    return {"n":len(values),"median":statistics.median(values) if values else None,
-            "p90":sorted(values)[max(0,(len(values)*9+9)//10-1)] if values else None}
-
-
 def source_activity(event):
     name = event.get("event")
     if name=="committed":
@@ -130,38 +124,3 @@ def source_activity(event):
     else:
         stamp = event.get("created_at")
     return name, dt(stamp)
-
-
-def review_matching(study, numbers, *, exclude_bots=False):
-    """One named target per request. A later request to that target starts a new episode."""
-    starts = any_review = matching = 0
-    generic_wait, exact_wait, disagreements = [], [], []
-    for n in numbers:
-        if exclude_bots and study.actor_type(study.opener(n))=="Bot":
-            continue
-        rows = study.traces[n]
-        for req in rows:
-            if req.activity!="review_requested" or not req.time or (exclude_bots and study.bot(req)):
-                continue
-            for target in req.links["requested_reviewer"]:
-                if study.actor_type(target)!="User":
-                    continue
-                starts += 1
-                later = [e for e in rows if e.time and e.time>req.time]
-                limit = min((e.time for e in later if e.activity in ("closed","merged") or
-                             (e.activity in ("review_requested","review_request_removed") and target in e.links["requested_reviewer"])),
-                            default=datetime.max)
-                reviews = [e for e in later if e.time<limit and e.activity=="reviewed" and (not exclude_bots or not study.bot(e))]
-                qualified = [e for e in reviews if target in e.links["actor"]]
-                if reviews:
-                    any_review+=1
-                    generic_wait.append((reviews[0].time-req.time).total_seconds()/3600)
-                if qualified:
-                    matching+=1
-                    exact_wait.append((qualified[0].time-req.time).total_seconds()/3600)
-                if reviews and (not qualified or reviews[0].time!=qualified[0].time):
-                    disagreements.append({"number":n,"request_id":req.id,"target":target,
-                        "first_review_id":reviews[0].id,"matched_review_id":qualified[0].id if qualified else None})
-    return {"human_target_episodes":starts,"any_review_in_window":any_review,"target_review_in_window":matching,
-            "different_first_time_or_unmatched":len(disagreements),"examples":disagreements[:3],
-            "any_wait_hours":distribution(generic_wait),"matched_wait_hours":distribution(exact_wait)}

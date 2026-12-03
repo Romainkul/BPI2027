@@ -15,15 +15,14 @@ db = sqlite3.connect(sys.argv[1])
 print("most frequent event types", db.execute("select ocel_type, count(*) from event group by 1 order by 2 desc limit 5").fetchall())
 
 table = dict(db.execute("select ocel_type, ocel_type_map from event_map_type"))
+times = " union all ".join(f'select ocel_id, ocel_time from "event_{table[t]}"'   # the time of each event is in its type's table
+                           for t in ("review_requested", "review_request_removed") if t in table)
 history = f"""
     select pr.ocel_object_id as pr, person.ocel_object_id as person, e.ocel_type as action, t.ocel_time as at
     from event e
     join event_object pr on pr.ocel_event_id = e.ocel_id and pr.ocel_qualifier = 'timeline_event'
     join event_object person on person.ocel_event_id = e.ocel_id and person.ocel_qualifier = 'requested_reviewer'
-    join (select ocel_id, ocel_time from "event_{table['review_requested']}"
-          union all
-          select ocel_id, ocel_time from "event_{table['review_request_removed']}") t on t.ocel_id = e.ocel_id
-    where e.ocel_type in ('review_requested', 'review_request_removed')"""
+    join ({times}) t on t.ocel_id = e.ocel_id"""
 
 pr = db.execute(f"select pr from ({history}) group by pr order by count(*) desc, pr limit 1").fetchone()[0]
 number = db.execute("select number from object_issue where ocel_id = ? and ocel_changed_field is null", (pr,)).fetchone()[0]
