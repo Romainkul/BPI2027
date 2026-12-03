@@ -1,13 +1,15 @@
 .venv/
 __pycache__/
+*.py[cod]
 runs/
-# internal: the report with the notes for the organizers, the draft PyStack't pull request, the analyses behind the
-# report, and the check results of each log's build
+# internal: the report and its notes for the organizers, the draft PyStack't pull request, the report's analyses,
+# and the check results of each log's build
 /REPORT.md
 /PYSTACKT_PR.md
 modeler/report/
 /*/results/
-# local only: earlier studies, retired scripts, PyStack't 0.1.0's output, a plain clone of the Modeler, a log in progress
+# local only: earlier studies and retired scripts, a plain clone of the Modeler, logs being extracted
 _archive/
 repos/camunda-modeler/
+modeler/data-live/
 kubernetes/
