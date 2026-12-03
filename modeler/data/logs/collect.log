@@ -1,6 +1,0 @@
-Request GET /repos/camunda/camunda-modeler/issues/4266/timeline?per_page=100 failed with 403: Forbidden
-Setting next backoff to 561.463047s
-Request GET /repos/camunda/camunda-modeler/issues/4265/timeline?per_page=100 failed with 403: Forbidden
-Setting next backoff to 560.647236s
-Request GET /repos/camunda/camunda-modeler/issues/4264/timeline?per_page=100 failed with 403: Forbidden
-Setting next backoff to 559.824518s

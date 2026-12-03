@@ -167,6 +167,8 @@ EVENT_GROUPS = [
         "milestoned": "added to a milestone (`milestone`)", "demilestoned": "removed from a milestone (`milestone`)",
         "marked_as_duplicate": "marked as a duplicate", "unmarked_as_duplicate": "duplicate mark removed",
         "issue_type_added": "issue type set", "issue_type_changed": "issue type changed", "issue_type_removed": "issue type removed",
+        "issue_field_added": "a value set in a custom issue field", "issue_field_changed": "a value of a custom issue field changed",
+        "issue_field_removed": "a value of a custom issue field removed",
         "parent_issue_added": "made a sub-issue of another issue", "parent_issue_removed": "parent issue removed",
         "sub_issue_added": "a sub-issue was added", "sub_issue_removed": "a sub-issue was removed",
         "blocking_added": "marked as blocking another issue", "blocking_removed": "no longer marked as blocking another issue",
@@ -830,7 +832,7 @@ def readme(out, name, manifest, full, safe, has_split, exported_with):
         f"| Extraction | {describe_pystackt(extraction_code(manifest))}, with the `get_github_log` options {manifest['options']} |",
         f"| Export | {describe_pystackt(exported_with)}: each OCEL file is `export_to_ocel2` of the DuckDB file next to it |", "",
         "## Files", "", "| File | Contents |", "|---|---|",
-        f"| `full/{name}.ocel.sqlite`, `leak-safe/{name}.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object). Opens in PM4Py, Ocelot and other OCEL 2.0 tools. |",
+        f"| `full/{name}.ocel.sqlite`, `leak-safe/{name}.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: in the leak-safe variant these are the git identities of commits and their `committed_by` relations, which the SQLite and DuckDB files hold. |",
         f"| `full/{name}.duckdb`, `leak-safe/{name}.duckdb` | The same logs in PyStack't's Stack't tables (DuckDB), from which the OCEL files were exported (see Export above). |",
         f"| `full/promg/` | The full variant as CSV tables with JSON headers, for PromG (event knowledge graphs). |",
         *(["| `leak-safe/split/` | A training and a test log (OCEL 2.0) made from the leak-safe log by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases. `DATA_DICTIONARY.md` explains it. |"] if has_split else []),
@@ -907,7 +909,8 @@ def pm4py_checks(out, name, pm_python):
             subprocess.run([pm_python, "-B", str(Path(__file__).with_name("validate.py")), "ocel", str(path), "--out", str(report)],
                            check=True, env=env_without_venv())
             v = json.loads(report.read_text(encoding="utf-8"))
-        res[path.relative_to(out).as_posix()] = {k: v.get(k) for k in ("pm4py", "schema_passed", "schema_failed", "stored")}
+        res[path.relative_to(out).as_posix()] = {k: v.get(k) for k in ("pm4py", "passed", "schema_failed", "stored", "objects_without_event_links",
+                                                                        "relations_of_objects_without_event_links", "strict_import")}
     return res
 
 
@@ -994,7 +997,7 @@ def cmd_package(argv=None):
     if a.pm_python:
         checks["pm4py"] = pm4py_checks(out, name, a.pm_python)
     failed = [k for k, v in checks["examples"].items() if v["exit"]]
-    pm_failed = [k for k, v in (checks.get("pm4py") or {}).items() if v.get("schema_failed")]
+    pm_failed = [k for k, v in (checks.get("pm4py") or {}).items() if not v.get("passed")]
     checks["passed"] = not (leaks or failed or pm_failed or undescribed)
     a.check.parent.mkdir(parents=True, exist_ok=True)
     a.check.write_text(json.dumps(checks, indent=2) + "\n", encoding="utf-8")

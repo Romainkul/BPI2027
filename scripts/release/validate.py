@@ -12,7 +12,9 @@ a JSON report to --out, and `all` writes a folder of them. `integrity` and `hist
              `review_request_removed`, `assigned`, `unassigned`, and `cross-referenced` with its `source` link, which
              gives `referenced_by`) and compares it entry by entry with the DuckDB history of the log's items. The author
              of an item outside the log, an `external_issue`, has no event.
-  ocel       PM4Py's OCEL 2.0 checks of an OCEL file, and what PM4Py actually opens (run in a Python with PM4Py).
+  ocel       PM4Py's OCEL 2.0 checks of an OCEL file, and what PM4Py actually opens (run in a Python with PM4Py). PM4Py's
+             importer leaves out the objects that no event links to, with their object-to-object relations, so the check
+             compares what it opens with the stored rows less those.
   audit      (live) Re-fetch a stratified sample through GitHub's REST API and compare it with the log.
   reviews    (live) For sampled pull requests, the `reviewed` timeline events (what PyStack't maps) against
              `GET /pulls/{n}/reviews`, with the reviews missing from the timeline classified.
@@ -145,45 +147,35 @@ def integrity(study):
 
 # ocel
 def ocel_validation(path):
+    """PM4Py's relational checks, and whether PM4Py's import gives every event, event-to-object link, object and
+    object-to-object relation, less the objects that no event links to and their relations, which PM4Py leaves out."""
     passed, failed = ocel20_rel_validation.apply(str(path))
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         counts = {t: db.execute("select count(*) from " + t).fetchone()[0]
                   for t in ("event", "object", "event_object", "object_object")}
-        types = dict(db.execute("select ocel_type, count(*) from object group by ocel_type"))
-        stored_objects = set(db.execute("select ocel_id,ocel_type from object"))
+        objects = dict(db.execute("select ocel_id, ocel_type from object"))
         stored_e2o = Counter(db.execute("select ocel_event_id,ocel_object_id,ocel_qualifier from event_object"))
         stored_o2o = Counter(db.execute("select ocel_source_id,ocel_target_id,ocel_qualifier from object_object"))
-        declared_times = Counter()
-        missing_times = Counter()
-        for base in ("event", "object"):
-            for suffix, in db.execute(f"select ocel_type_map from {base}_map_type").fetchall():
-                t = '"' + (base + "_" + suffix).replace('"', '""') + '"'
-                cols = {c[1]: c[2] for c in db.execute(f"pragma table_info({t})")}
-                declared_times[cols.get("ocel_time", "(absent)")] += 1
-                missing_times[base] += db.execute(f"select count(*) from {t} where ocel_time is null").fetchone()[0]
-    report = {"pm4py": version("pm4py"), "sqlite": sqlite3.sqlite_version,
-              "schema_passed": passed, "schema_failed": failed, "stored": counts,
-              "objects_by_type": types, "typed_timestamp_declarations": dict(declared_times),
-              "typed_null_timestamps": dict(missing_times)}
-    for strict in (True, False):
-        key = "strict" if strict else "permissive"
-        try:
-            with warnings.catch_warnings(record=True) as messages:
-                warnings.simplefilter("always")
-                log = ocel20.apply(str(path), parameters={"validation": True, "except_if_invalid": strict})
-            report[key] = {"opened": True, "events": len(log.events), "objects": len(log.objects),
-                           "e2o": len(log.relations), "o2o": len(log.o2o), "object_changes": len(log.object_changes),
-                           "objects_by_type": dict(Counter(log.objects[log.object_type_column])),
-                           "warning_types": sorted({m.category.__name__ for m in messages})}
-            report[key]["graph_counts_equal"] = all(report[key][metric] == counts[table]
-                      for metric, table in (("events", "event"), ("objects", "object"), ("e2o", "event_object"), ("o2o", "object_object")))
-            report[key]["object_ids_and_types_equal"] = set(log.objects[[log.object_id_column, log.object_type_column]].itertuples(index=False, name=None)) == stored_objects
-            report[key]["qualified_e2o_equal"] = Counter(log.relations[[log.event_id_column, log.object_id_column, log.qualifier]].itertuples(index=False, name=None)) == stored_e2o
-            o2o = Counter(log.o2o[[log.object_id_column, log.object_id_column + "_2", log.qualifier]].itertuples(index=False, name=None)) if len(log.o2o) else Counter()
-            report[key]["qualified_o2o_equal"] = o2o == stored_o2o
-            break
-        except Exception as exc:
-            report[key] = {"opened": False, "error": str(exc)}
+        unlinked = {o for (o,) in db.execute("select ocel_id from object where ocel_id not in (select ocel_object_id from event_object)")}
+    expected_objects = {(o, t) for o, t in objects.items() if o not in unlinked}
+    expected_o2o = Counter({k: n for k, n in stored_o2o.items() if k[0] not in unlinked and k[1] not in unlinked})
+    report = {"pm4py": version("pm4py"), "sqlite": sqlite3.sqlite_version, "schema_passed": passed, "schema_failed": failed,
+              "stored": counts, "objects_without_event_links": dict(Counter(objects[o] for o in unlinked)),
+              "relations_of_objects_without_event_links": sum(stored_o2o.values()) - sum(expected_o2o.values())}
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            log = ocel20.apply(str(path), parameters={"validation": True, "except_if_invalid": True})
+        o2o = Counter(log.o2o[[log.object_id_column, log.object_id_column + "_2", log.qualifier]].itertuples(index=False, name=None)) if len(log.o2o) else Counter()
+        report["strict_import"] = {
+            "events": len(log.events), "objects": len(log.objects), "e2o": len(log.relations), "o2o": len(log.o2o),
+            "events_equal": len(log.events) == counts["event"],
+            "e2o_equal": Counter(log.relations[[log.event_id_column, log.object_id_column, log.qualifier]].itertuples(index=False, name=None)) == stored_e2o,
+            "objects_equal_less_those_without_events": set(log.objects[[log.object_id_column, log.object_type_column]].itertuples(index=False, name=None)) == expected_objects,
+            "o2o_equal_less_those_of_objects_without_events": o2o == expected_o2o}
+    except Exception as exc:
+        report["strict_import"] = {"opened": False, "error": str(exc)}
+    report["passed"] = not failed and all(v for k, v in report["strict_import"].items() if k.endswith(("_equal", "_events")) or k == "opened")
     return report
 
 
