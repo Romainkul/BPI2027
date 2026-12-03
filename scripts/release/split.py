@@ -41,7 +41,7 @@ the end of the log runs to the log's last event.
 2. End of data = the latest end of the remaining cases. The end window, the last period before the end of data as long
    as the cutoff, drops the cases that start inside it, because 'we cannot be 100% certain which cases are completed'.
    Pull requests still open are dropped too.
-3. Separation time = the start of the last `test_share` of the remaining cases.
+3. Separation time = the start of the last 20% of the remaining cases (TEST_SHARE).
 4. Training: the cases completed before the separation. Test: the cases still running at the separation or started
    after it, from their start. A case that starts before the separation and ends after it is in the test set only.
 Each log is cut with `window` to its own cases: the training log up to the separation, the test log up to the end of
@@ -254,7 +254,10 @@ def cases(log, folder):
     return out
 
 
-def wdw(cs, dropped, test_share):
+TEST_SHARE, MOST_DROPPED = .2, .05   # the paper's test share and largest share of longest cases dropped
+
+
+def wdw(cs, dropped):
     """Steps 1-4 of the split when the `dropped` longest cases are dropped."""
     cutoff = sorted(c["end"] - c["start"] for c in cs.values())[len(cs) - 1 - dropped]
     short = [o for o, c in cs.items() if c["end"] - c["start"] <= cutoff]
@@ -262,16 +265,16 @@ def wdw(cs, dropped, test_share):
     window_start = end - cutoff
     kept = [o for o in short if cs[o]["start"] <= window_start and not cs[o]["open"]]
     starts = sorted(cs[o]["start"] for o in kept)
-    separation = starts[int((1 - test_share) * len(starts))]
+    separation = starts[int((1 - TEST_SHARE) * len(starts))]
     return {"dropped": len(cs) - len(short), "cutoff": cutoff, "end_of_data": end, "window_start": window_start,
             "separation": separation, "train": {o for o in kept if cs[o]["end"] < separation},
             "test": {o for o in kept if cs[o]["end"] >= separation}}
 
 
-def choose(cs, test_share, most=.05):
-    """The paper's rule: of the cutoffs that drop at most `most` of the cases (the longest), the one that gives the
-    largest training set (among equals, the one that drops the fewest)."""
-    candidates = [wdw(cs, k, test_share) for k in range(int(most * len(cs)) + 1)]
+def choose(cs):
+    """The paper's rule: of the cutoffs that drop at most MOST_DROPPED of the cases (the longest), the one that gives
+    the largest training set (among equals, the one that drops the fewest)."""
+    candidates = [wdw(cs, k) for k in range(int(MOST_DROPPED * len(cs)) + 1)]
     return max(candidates, key=lambda c: (len(c["train"]), -c["dropped"])), candidates
 
 
@@ -334,10 +337,9 @@ def cmd_split(argv=None):
     p.add_argument("--log-dir", type=Path, required=True, help="the leak-safe variant's folder")
     p.add_argument("--log-name", required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--test-share", type=float, default=.2)
     a = p.parse_args(argv)
     cs = cases(a.log_dir / f"{a.log_name}.ocel.sqlite", a.folder)
-    best, candidates = choose(cs, a.test_share)
+    best, candidates = choose(cs)
     shutil.rmtree(a.out, ignore_errors=True)
     train = cut(a.log_dir, a.log_name, datetime(1970, 1, 1), best["separation"], a.out, "train", best["train"])
     test = cut(a.log_dir, a.log_name, datetime(1970, 1, 1), best["end_of_data"] + timedelta(seconds=1), a.out, "test", best["test"])
@@ -349,7 +351,7 @@ def cmd_split(argv=None):
             csv.writer(f).writerows([header] + selected)
     count = lambda r: sum(why(c, o, best) == r for o, c in cs.items())
     days = lambda d: round(d.total_seconds() / 86400, 1)
-    res = {"method": "Weytjens and De Weerdt (2022), pull requests as cases", "test_share": a.test_share,
+    res = {"method": "Weytjens and De Weerdt (2022), pull requests as cases", "test_share": TEST_SHARE,
            "train_by_longest_dropped": [len(c["train"]) for c in candidates],
            "chosen": {"longest_dropped": best["dropped"], "trim": round(best["dropped"] / len(cs), 4),
                       "duration_cutoff_days": days(best["cutoff"]), "end_of_data": best["end_of_data"].isoformat(),

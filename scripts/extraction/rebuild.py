@@ -183,7 +183,7 @@ def export(db, sqlite):
 
 def pystackt_provenance():
     git = lambda *a: subprocess.check_output(["git", "-C", str(ROOT / "repos" / "pystackt"), *a])   # bytes: the diff is UTF-8
-    diff = git("diff", "HEAD", "--", "src", ":!*.pyc")   # compiled files are not code
+    diff = git("diff", "HEAD", "--", "src")
     return {"version": importlib.metadata.version("pystackt"), "commit": git("rev-parse", "HEAD").decode().strip(),
             "branch": git("rev-parse", "--abbrev-ref", "HEAD").decode().strip(),
             "uncommitted_src_changes_sha256": hashlib.sha256(diff).hexdigest() if diff else None}
