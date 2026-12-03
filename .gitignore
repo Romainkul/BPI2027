@@ -11,5 +11,4 @@ modeler/report/
 # local only: earlier studies and retired scripts, a plain clone of the Modeler, logs being extracted
 _archive/
 repos/camunda-modeler/
-modeler/data-live/
 kubernetes/

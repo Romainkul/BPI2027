@@ -1,100 +1,163 @@
 {
-  "method": "Weytjens and De Weerdt (2022), work items as cases",
-  "cases": "pr",
+  "method": "Weytjens and De Weerdt (2022), pull requests as cases",
   "test_share": 0.2,
-  "trim_candidates": [
-    {
-      "trim": 0,
-      "duration_cutoff_days": 1229.9,
-      "train": 1037,
-      "test": 275
-    },
-    {
-      "trim": 0.005,
-      "duration_cutoff_days": 402.1,
-      "train": 1745,
-      "test": 441
-    },
-    {
-      "trim": 0.01,
-      "duration_cutoff_days": 201.7,
-      "train": 1963,
-      "test": 502
-    },
-    {
-      "trim": 0.02,
-      "duration_cutoff_days": 58.5,
-      "train": 2087,
-      "test": 529
-    },
-    {
-      "trim": 0.03,
-      "duration_cutoff_days": 35.6,
-      "train": 2092,
-      "test": 532
-    },
-    {
-      "trim": 0.04,
-      "duration_cutoff_days": 27.7,
-      "train": 2094,
-      "test": 525
-    },
-    {
-      "trim": 0.05,
-      "duration_cutoff_days": 20.6,
-      "train": 2071,
-      "test": 522
-    }
+  "train_by_longest_dropped": [
+    881,
+    1043,
+    1327,
+    1372,
+    1439,
+    1469,
+    1487,
+    1539,
+    1581,
+    1637,
+    1636,
+    1695,
+    1717,
+    1727,
+    1734,
+    1752,
+    1804,
+    1816,
+    1817,
+    1817,
+    1824,
+    1840,
+    1843,
+    1845,
+    1862,
+    1892,
+    1891,
+    1899,
+    1935,
+    1951,
+    1959,
+    1971,
+    1971,
+    1977,
+    1996,
+    2000,
+    2019,
+    2020,
+    2018,
+    2021,
+    2035,
+    2035,
+    2038,
+    2044,
+    2047,
+    2049,
+    2057,
+    2064,
+    2064,
+    2064,
+    2081,
+    2081,
+    2080,
+    2088,
+    2087,
+    2089,
+    2087,
+    2088,
+    2091,
+    2092,
+    2092,
+    2091,
+    2090,
+    2090,
+    2089,
+    2088,
+    2088,
+    2088,
+    2087,
+    2087,
+    2086,
+    2086,
+    2087,
+    2087,
+    2090,
+    2089,
+    2089,
+    2097,
+    2097,
+    2097,
+    2097,
+    2097,
+    2096,
+    2098,
+    2097,
+    2095,
+    2097,
+    2097,
+    2100,
+    2103,
+    2105,
+    2105,
+    2105,
+    2104,
+    2105,
+    2108,
+    2110,
+    2110,
+    2109,
+    2109,
+    2109,
+    2108,
+    2107,
+    2106,
+    2106,
+    2105,
+    2104,
+    2103,
+    2101,
+    2101,
+    2102,
+    2101,
+    2099,
+    2098,
+    2097,
+    2098,
+    2099,
+    2098,
+    2098,
+    2097,
+    2096,
+    2095,
+    2095,
+    2094,
+    2094,
+    2093,
+    2092,
+    2091,
+    2091,
+    2091,
+    2090,
+    2090,
+    2089,
+    2088,
+    2088,
+    2087,
+    2087,
+    2087,
+    2086,
+    2085
   ],
   "chosen": {
-    "trim": 0.02,
-    "duration_cutoff_days": 58.5,
-    "end_of_data": "2026-11-27T14:00:07",
-    "end_window_start": "2026-09-30T02:40:38",
-    "separation": "2025-08-13T13:46:10"
+    "longest_dropped": 96,
+    "trim": 0.0345,
+    "duration_cutoff_days": 34.1,
+    "end_of_data": "2026-12-03T17:12:53",
+    "end_window_start": "2026-10-30T15:26:24",
+    "separation": "2025-09-26T09:27:45"
   },
-  "cases_total": {
-    "pr": 2749
-  },
-  "dropped_long": {
-    "pr": 54
-  },
-  "dropped_end_window": {
-    "pr": 79
-  },
-  "train_cases": {
-    "pr": 2087
-  },
-  "test_cases": {
-    "pr": 529
-  },
-  "test_cases_started_before_separation": 5,
-  "items_without_closing_event": {
-    "count": {
-      "issue": 2
-    },
-    "items": [
-      {
-        "ocel_object_id": "10867",
-        "number": 5305,
-        "kind": "issue",
-        "opened": "2025-09-27 07:30:12",
-        "closed_per_github_listing": "2025-09-29T08:01:35Z"
-      },
-      {
-        "ocel_object_id": "12245",
-        "number": 6088,
-        "kind": "issue",
-        "opened": "2026-08-11 10:01:31",
-        "closed_per_github_listing": "2026-08-25T09:31:43Z"
-      }
-    ],
-    "why": "GitHub lists them as closed, but their timeline has no `closed` event, so the log does not hold their end; they cannot be cases (cases.csv lists those of the case kind)"
-  },
-  "input": {
-    "log": "modeler/release/leak-safe/modeler.ocel.sqlite",
-    "duckdb": "modeler/release/leak-safe/modeler.duckdb"
-  },
+  "cases_total": 2782,
+  "open_at_end_of_data": 29,
+  "dropped_long": 96,
+  "dropped_end_window": 44,
+  "train_cases": 2110,
+  "test_cases": 532,
+  "test_cases_started_before_separation": 3,
   "checks": {
     "no_case_in_both": true,
     "train_cases_end_before_separation": true,
@@ -103,9 +166,7 @@
       "no_item_opened_at_or_after_end": true,
       "no_object_row_at_or_after_end": true,
       "o2o_rows_equal_relations_active_in_window": true,
-      "every_e2o_event_in_cut": true,
       "no_commit_timed_before_its_first_link": true,
-      "no_type_or_attribute_without_data_in_schema": true,
       "foreign_key_violations": 0,
       "integrity": "ok",
       "every_dated_relation_between_objects_of_the_cut": true
@@ -115,129 +176,24 @@
       "no_item_opened_at_or_after_end": true,
       "no_object_row_at_or_after_end": true,
       "o2o_rows_equal_relations_active_in_window": true,
-      "every_e2o_event_in_cut": true,
       "no_commit_timed_before_its_first_link": true,
-      "no_type_or_attribute_without_data_in_schema": true,
       "foreign_key_violations": 0,
       "integrity": "ok",
       "every_dated_relation_between_objects_of_the_cut": true
-    },
-    "leak_audit": {
-      "train": {
-        "author_association": "ok",
-        "committed events (git dates)": "ok",
-        "undated object-to-object relations that change over time": "ok",
-        "links to commits that exist only if the commit survived": "ok",
-        "titles without their history": "ok",
-        "values at extraction of items in other repositories": "ok",
-        "commits timed before any event links them": "ok",
-        "ids or row order in extraction order": "ok",
-        "external_issue objects of the log's own repository (items not closed at extraction)": "ok",
-        "review states at extraction (dismissed)": "ok",
-        "closings whose links tell whether the item will be reopened": "ok",
-        "pushed events while the item was closed": "ok"
-      },
-      "test": {
-        "author_association": "ok",
-        "committed events (git dates)": "ok",
-        "undated object-to-object relations that change over time": "ok",
-        "links to commits that exist only if the commit survived": "ok",
-        "titles without their history": "ok",
-        "values at extraction of items in other repositories": "ok",
-        "commits timed before any event links them": "ok",
-        "ids or row order in extraction order": "ok",
-        "external_issue objects of the log's own repository (items not closed at extraction)": "ok",
-        "review states at extraction (dismissed)": "ok",
-        "closings whose links tell whether the item will be reopened": "ok",
-        "pushed events while the item was closed": "ok"
-      }
-    },
-    "train_pm4py": {
-      "pm4py": "2.7.11.12",
-      "schema_passed": [
-        "const_1_existence_type_independent_tables",
-        "const_2_existence_object_type_tables_map_obj_types",
-        "const_3_existence_event_type_tables_map_ev_types",
-        "const_4_ocel_type_column",
-        "const_5_ocel_type_map",
-        "const_6_ocel_id",
-        "const_7_ocel_qualifier",
-        "const_8_event_object_fields",
-        "const_9_object_object_fields",
-        "const_10_existence_ocel_id_obj_type_spec_tables",
-        "const_11_existence_ocel_id_ev_type_spec_tables",
-        "const_12_existence_type_ocel_time_obj_type_spec_tables",
-        "const_13_existence_type_ocel_time_ev_type_spec_tables",
-        "const_14_primary_key_object_event_map_type_tables",
-        "const_15_primary_key_object_event_tables",
-        "const_16_primary_key_event_object_table",
-        "const_17_primary_key_object_object_table",
-        "const_18_primary_key_event_type_spec_tables",
-        "const_19_foreign_key_event",
-        "const_20_foreign_key_object",
-        "const_21_foreign_key_event_object",
-        "const_22_foreign_key_object_object",
-        "const_23_foreign_key_event_type_specific",
-        "const_24_foreign_key_object_type_specific"
-      ],
-      "schema_failed": [],
-      "stored": {
-        "event": 34274,
-        "object": 6844,
-        "event_object": 79778,
-        "object_object": 5373
-      }
-    },
-    "test_pm4py": {
-      "pm4py": "2.7.11.12",
-      "schema_passed": [
-        "const_1_existence_type_independent_tables",
-        "const_2_existence_object_type_tables_map_obj_types",
-        "const_3_existence_event_type_tables_map_ev_types",
-        "const_4_ocel_type_column",
-        "const_5_ocel_type_map",
-        "const_6_ocel_id",
-        "const_7_ocel_qualifier",
-        "const_8_event_object_fields",
-        "const_9_object_object_fields",
-        "const_10_existence_ocel_id_obj_type_spec_tables",
-        "const_11_existence_ocel_id_ev_type_spec_tables",
-        "const_12_existence_type_ocel_time_obj_type_spec_tables",
-        "const_13_existence_type_ocel_time_ev_type_spec_tables",
-        "const_14_primary_key_object_event_map_type_tables",
-        "const_15_primary_key_object_event_tables",
-        "const_16_primary_key_event_object_table",
-        "const_17_primary_key_object_object_table",
-        "const_18_primary_key_event_type_spec_tables",
-        "const_19_foreign_key_event",
-        "const_20_foreign_key_object",
-        "const_21_foreign_key_event_object",
-        "const_22_foreign_key_object_object",
-        "const_23_foreign_key_event_type_specific",
-        "const_24_foreign_key_object_type_specific"
-      ],
-      "schema_failed": [],
-      "stored": {
-        "event": 11404,
-        "object": 1915,
-        "event_object": 26074,
-        "object_object": 1488
-      }
     }
   },
   "train_log": {
     "window": {
       "start": "1970-01-01 00:00:00",
-      "end": "2025-08-13 13:46:10"
+      "end": "2025-09-26 09:27:45"
     },
     "cut": {
-      "event": 34274,
-      "object": 6844,
-      "event_object": 79778,
-      "object_object": 5373
+      "event": 36026,
+      "object": 6927,
+      "event_object": 83447,
+      "object_object": 5421
     },
-    "dated_relation_rows": 12426,
-    "dated_relations_from": "variant table",
+    "dated_relation_rows": 12565,
     "commits_timed_at_their_first_link_in_the_cut": 0,
     "schema_pruned": {
       "event_types": [
@@ -246,12 +202,58 @@
         "auto_merge_disabled",
         "auto_rebase_enabled",
         "auto_squash_enabled",
+        "blocked_by_added",
         "blocking_added",
+        "blocking_removed",
         "copilot_work_finished_failure",
         "disconnected",
+        "issue_field_added",
         "issue_type_added",
         "issue_type_changed",
         "issue_type_removed",
+        "parent_issue_added",
+        "parent_issue_removed",
+        "pinned",
+        "removed_from_project_v2",
+        "sub_issue_added",
+        "sub_issue_removed",
+        "transferred",
+        "unlocked",
+        "unmarked_as_duplicate",
+        "unpinned"
+      ],
+      "object_types": [],
+      "columns": [
+        "event_closed.state_reason",
+        "event_reopened.state_reason"
+      ]
+    }
+  },
+  "test_log": {
+    "window": {
+      "start": "1970-01-01 00:00:00",
+      "end": "2026-12-03 17:12:54"
+    },
+    "cut": {
+      "event": 12564,
+      "object": 1917,
+      "event_object": 28414,
+      "object_object": 1475
+    },
+    "dated_relation_rows": 3453,
+    "commits_timed_at_their_first_link_in_the_cut": 0,
+    "schema_pruned": {
+      "event_types": [
+        "added_to_project_v2",
+        "blocked_by_added",
+        "blocking_added",
+        "blocking_removed",
+        "disconnected",
+        "issue_field_added",
+        "issue_type_added",
+        "issue_type_changed",
+        "issue_type_removed",
+        "locked",
         "marked_as_duplicate",
         "parent_issue_added",
         "parent_issue_removed",
@@ -265,86 +267,21 @@
         "unpinned"
       ],
       "object_types": [],
-      "columns": []
-    }
-  },
-  "test_log": {
-    "window": {
-      "start": "1970-01-01 00:00:00",
-      "end": "2026-11-27 14:00:08"
-    },
-    "cut": {
-      "event": 11404,
-      "object": 1915,
-      "event_object": 26074,
-      "object_object": 1488
-    },
-    "dated_relation_rows": 3436,
-    "dated_relations_from": "variant table",
-    "commits_timed_at_their_first_link_in_the_cut": 0,
-    "schema_pruned": {
-      "event_types": [
-        "added_to_project_v2",
-        "added_to_stack",
-        "auto_merge_disabled",
-        "auto_rebase_enabled",
-        "auto_squash_enabled",
-        "blocking_added",
-        "disconnected",
-        "issue_type_added",
-        "issue_type_changed",
-        "issue_type_removed",
-        "locked",
-        "parent_issue_added",
-        "parent_issue_removed",
-        "pinned",
-        "removed_from_project_v2",
-        "sub_issue_added",
-        "sub_issue_removed",
-        "transferred",
-        "unlocked",
-        "unmarked_as_duplicate",
-        "unpinned"
-      ],
-      "object_types": [],
-      "columns": []
+      "columns": [
+        "event_base_ref_force_pushed.commit_id",
+        "event_closed.commit_id",
+        "event_closed.state_reason",
+        "event_reopened.state_reason"
+      ]
     }
   },
   "in_both_logs": {
-    "events": 1,
-    "event_types": {
-      "cross-referenced": 1
-    },
+    "events": 0,
+    "event_types": {},
     "objects": {
-      "user": 32,
+      "user": 29,
       "team": 3,
-      "issue": 15
-    }
-  },
-  "selection": {
-    "train": {
-      "prs": 2087,
-      "merged": 0.871,
-      "prs_open_48h": 638,
-      "merged_among_open_48h": 0.806
-    },
-    "test": {
-      "prs": 529,
-      "merged": 0.843,
-      "prs_open_48h": 224,
-      "merged_among_open_48h": 0.768
-    },
-    "dropped: longer than the duration cutoff": {
-      "prs": 54,
-      "merged": 0.204,
-      "prs_open_48h": 54,
-      "merged_among_open_48h": 0.204
-    },
-    "dropped: starts in the end window": {
-      "prs": 79,
-      "merged": 0.696,
-      "prs_open_48h": 31,
-      "merged_among_open_48h": 0.71
+      "issue": 12
     }
   }
 }

@@ -1,0 +1,13 @@
+Request GET /repos/camunda/camunda-modeler/issues/4265/timeline?per_page=100 failed with 403: Forbidden
+Setting next backoff to 968.235675s
+Request GET /repos/camunda/camunda-modeler/issues/1534/timeline?per_page=100 failed with 403: Forbidden
+Setting next backoff to 1484.593514s
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/5288 to /repos/camunda/task-testing/issues/24
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/5286 to /repos/camunda/task-testing/issues/22
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/5284 to /repos/camunda/task-testing/issues/23
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/4034 to /repos/camunda/camunda-modeler-token-simulation-plugin/issues/75
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/3630 to /repos/camunda/bpmnlint-plugin-camunda/issues/24
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/3560 to /repos/camunda/camunda-modeler-plugins/issues/100
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/3328 to /repos/camunda/bpmnlint-plugin-camunda-compat/issues/67
+Following Github server redirection from /repos/camunda/camunda-modeler/issues/3137 to /repos/camunda/camunda-modeler-linter-plugin/issues/28
+exit 0

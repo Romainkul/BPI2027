@@ -155,6 +155,7 @@ EVENT_GROUPS = [
         "subscribed": "an account subscribed to notifications (the `actor` is that account)",
         "unsubscribed": "an account unsubscribed",
         "comment_deleted": "a comment was deleted",
+        "issue_comment_pinned": "a comment was pinned above the conversation", "issue_comment_unpinned": "a pinned comment was unpinned",
         "renamed": "the title changed"}),
     ("Review", {
         "review_requested": "a review was asked of an account or a team",
@@ -178,6 +179,7 @@ EVENT_GROUPS = [
         "added_to_project": "added to a classic GitHub project board", "removed_from_project": "removed from a classic project board",
         "moved_columns_in_project": "moved to another column of a classic project board",
         "converted_note_to_issue": "created from a note on a classic project board",
+        "converted_from_draft": "created from a draft issue in a GitHub project",
         "converted_to_discussion": "converted into a GitHub discussion",
         "connected": "linked to an issue or pull request in the Development sidebar",
         "disconnected": "that link removed"}),
@@ -998,6 +1000,7 @@ def cmd_package(argv=None):
         checks["pm4py"] = pm4py_checks(out, name, a.pm_python)
     failed = [k for k, v in checks["examples"].items() if v["exit"]]
     pm_failed = [k for k, v in (checks.get("pm4py") or {}).items() if not v.get("passed")]
+    checks["dictionary_undescribed"] = undescribed
     checks["passed"] = not (leaks or failed or pm_failed or undescribed)
     a.check.parent.mkdir(parents=True, exist_ok=True)
     a.check.write_text(json.dumps(checks, indent=2) + "\n", encoding="utf-8")

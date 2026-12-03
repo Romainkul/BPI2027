@@ -1,0 +1,40 @@
+{
+  "repo": "camunda/camunda-modeler",
+  "status": "complete",
+  "started_utc": "2026-12-03T17:26:21.211361+00:00",
+  "limit": null,
+  "options": {
+    "only_closed": false,
+    "push_records": true
+  },
+  "pystackt": {
+    "version": "0.1.0",
+    "commit": "f605a261613c64edda848bea743a5fdc43031e05",
+    "branch": "extraction-speed-and-richer-events",
+    "uncommitted_src_changes_sha256": null
+  },
+  "duckdb": "1.4.3",
+  "last_completed": 25,
+  "progress_pct": 99.0,
+  "updated_utc": "2026-12-03T19:30:41.549245+00:00",
+  "summary": {
+    "skipped": {},
+    "push_records": {
+      "activity_records": 15384,
+      "first_record": "2023-03-07T16:27:19Z",
+      "pull_requests": 2782,
+      "pull_requests_with_updates": 1525,
+      "pushed": 2958,
+      "force_push_matched": 2311
+    }
+  },
+  "capture_seconds": 7471,
+  "finished_utc": "2026-12-03T19:31:02.724807+00:00",
+  "total_seconds": 7481,
+  "items": 6336,
+  "bytes": {
+    "events.duckdb": 34615296,
+    "ocel.sqlite": 38543360,
+    "source.json.gz": 3797826
+  }
+}

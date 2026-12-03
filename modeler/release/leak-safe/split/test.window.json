@@ -1,29 +1,29 @@
 {
   "window": {
     "start": "1970-01-01 00:00:00",
-    "end": "2026-11-27 14:00:08"
+    "end": "2026-12-03 17:12:54"
   },
-  "cases": 529,
+  "cases": 532,
   "cut": {
-    "event": 11404,
-    "object": 1915,
-    "event_object": 26074,
-    "object_object": 1488
+    "event": 12564,
+    "object": 1917,
+    "event_object": 28414,
+    "object_object": 1475
   },
   "commits_timed_at_their_first_link_in_the_cut": 0,
   "schema_pruned": {
     "event_types": [
       "added_to_project_v2",
-      "added_to_stack",
-      "auto_merge_disabled",
-      "auto_rebase_enabled",
-      "auto_squash_enabled",
+      "blocked_by_added",
       "blocking_added",
+      "blocking_removed",
       "disconnected",
+      "issue_field_added",
       "issue_type_added",
       "issue_type_changed",
       "issue_type_removed",
       "locked",
+      "marked_as_duplicate",
       "parent_issue_added",
       "parent_issue_removed",
       "pinned",
@@ -36,21 +36,23 @@
       "unpinned"
     ],
     "object_types": [],
-    "columns": []
+    "columns": [
+      "event_base_ref_force_pushed.commit_id",
+      "event_closed.commit_id",
+      "event_closed.state_reason",
+      "event_reopened.state_reason"
+    ]
   },
   "checks": {
     "event_times_within_window": true,
     "no_item_opened_at_or_after_end": true,
     "no_object_row_at_or_after_end": true,
     "o2o_rows_equal_relations_active_in_window": true,
-    "every_e2o_event_in_cut": true,
     "no_commit_timed_before_its_first_link": true,
-    "no_type_or_attribute_without_data_in_schema": true,
     "foreign_key_violations": 0,
     "integrity": "ok",
     "every_dated_relation_between_objects_of_the_cut": true
   },
-  "dated_relation_rows": 3436,
-  "dated_relations_from": "variant table",
+  "dated_relation_rows": 3453,
   "dated_rows_with_target_outside_cut": 0
 }
