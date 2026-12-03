@@ -37,7 +37,7 @@ class LogFiles:
     db: Path           # the Stack't DuckDB file
     ocel: Path         # its OCEL 2.0 export
     extraction: Path   # the extraction folder: source.json.gz (item headers), manifest.json
-    variant: str       # "extraction", or the release variant's folder name ("full", "leak-safe")
+    variant: str       # 'extraction', or the release variant's folder name ('full', 'leak-safe')
 
 
 def log_files(folder, extraction=None):
@@ -49,7 +49,7 @@ def log_files(folder, extraction=None):
     if len(dbs)==1 and dbs[0].with_suffix(".ocel.sqlite").exists():
         if extraction is None or not (Path(extraction)/"source.json.gz").exists():
             raise SystemExit(f"{folder} is a release variant: give --extraction, the extraction folder it was built from "
-                             "(its ledger holds the item headers)")
+                             "(its recorded payloads hold the item headers)")
         return LogFiles(dbs[0], dbs[0].with_suffix(".ocel.sqlite"), Path(extraction), folder.name)
     raise SystemExit(f"{folder}: neither an extraction folder (events.duckdb) nor a release variant (<name>.duckdb, <name>.ocel.sqlite)")
 
@@ -86,7 +86,7 @@ class Study:
                 event = self.events[eid]
                 typ, desc = self.objects[oid]
                 if typ=="issue" and qual!="source":
-                    # an event belongs to the item it is recorded on; a `source` link (the item that made a
+                    # an event belongs to the item it is recorded on, while a `source` link (the item that made a
                     # cross-reference) is a relation to another item, not membership of its trace
                     anchors[eid].add(int(desc.lstrip("#")))
                 else:

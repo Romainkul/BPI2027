@@ -1,48 +1,48 @@
 """The two variants of the release, how the leak-safe one is made, and the leak audit.
 
   full       PyStack't's output: the Stack't tables (DuckDB) with one added event attribute, `author_history`, and their
-             OCEL 2.0 export. Fields that show something before it was known are kept and labelled (LEAK_PRONE).
-  leak-safe  the same tables with every known leak removed, and their OCEL 2.0 export: nothing in it is shown before it
+             OCEL 2.0 export. Fields that show something before it was known are kept and listed (LEAKING_FIELDS).
+  leak-safe  the same tables with every known leak removed, and their OCEL 2.0 export. Nothing in it is shown before it
              was known, so a model or a time-based analysis cannot use the future through it.
 
 `build_variants` (run by `release.py variants`) reads <extraction>/events.duckdb, an extraction of every item in any
-state with push records (see extraction/rebuild.OPTIONS), and writes <out>/<variant>/<name>.duckdb and
+state with branch updates (see extraction/rebuild.OPTIONS), and writes <out>/<variant>/<name>.duckdb and
 <name>.ocel.sqlite. Both OCEL files are made by PyStack't's own exporter from the DuckDB file next to them.
 
 The leak-safe tables differ from the full ones as follows (`make_leak_safe`, then `renumber_in_time_order`):
-  1. `author_association` (GitHub's value at extraction) is removed; `author_history` (as of the event) stays.
+  1. `author_association`, GitHub's value at extraction, is removed. `author_history`, computed as of the event, stays.
   2. `committed` events are removed: their time is git metadata, which predates the push and is rewritten by rebases.
      A commit is linked (qualifier `contains`) from the `merged` event of its pull request, where the commit list is
-     final (a merge cannot be undone). `committed_by` (commit -> git identity) and the commit's attributes, with the git
-     date as `committer_date`, are timed at the earliest such merge (a commit can be in several pull requests).
+     final because a merge cannot be undone. `committed_by` (commit -> git identity) and the commit's attributes, with
+     the git date as `committer_date`, are timed at the earliest such merge (a commit can be in several pull requests).
      Commits of pull requests never merged are left out: a closing can be followed by a reopening, so a commit list
      shown at a closing would tell a final closing from one that will be reopened.
-  3. Object-to-object relations that change over time (review requests, assignments, cross-references) are removed:
-     OCEL 2.0 stores them without time. Their dated history stays in the events (`review_requested`, `assigned`,
-     `cross-referenced`, ...) and in tables/object-relations-dated.csv. `created` and `committed_by` stay: they hold
-     from the moment their source exists.
+  3. Object-to-object relations that change over time (review requests, assignments, cross-references) are removed,
+     because OCEL 2.0 stores them without time. Their dated history stays in the events (`review_requested`, `assigned`,
+     `cross-referenced`, ...) and in tables/object-relations-dated.csv. `created` and `committed_by` stay, since they
+     hold from the moment their source exists.
   4. Links from `pushed` events (qualifier `head`) and `referenced` events (qualifier `commit`) to commit objects are
-     removed: such a link exists only when the commit survived into a final commit list, so its absence reveals a later
+     removed. Such a link exists only when the commit survived into a final commit list, so its absence reveals a later
      rewrite. The SHAs stay as attributes (`after_sha`, `commit_id`).
   5. The attributes of `external_issue` that are values at extraction (`title`, `state`, `closed_at`, `merged_at`) are
      removed.
-  6. The export copies PyStack't leaves inside the DuckDB file (schemas `ocel2`, `promg`) are not shipped (either
-     variant).
+  6. The export copies that PyStack't leaves inside the DuckDB file (schemas `ocel2`, `promg`) are not shipped in
+     either variant.
   7. Ids follow time. PyStack't numbers every row of every table from one counter while it works through the items one
-     by one, so an item's ids form one block whose size is its whole history, future included, and rows are stored in
-     that order. The leak-safe variant numbers all rows anew in one sequence (SEQUENCE): types, attributes and
-     qualifiers by name; objects by the time of their initial row (ties by a hash of their key); their attribute
-     values; events by time (ties in the original order, which is GitHub's within an item); the rows that belong to an
-     event; object-to-object rows by time. Every table is stored in id order. Its ids therefore differ from the full
-     variant's: join the two by the objects' own keys (`number`, `sha`, `id`, `url`).
+     by one, so the ids of an item form one block whose size is its whole history, future included, and rows are stored
+     in that order. The leak-safe variant numbers all rows anew in one sequence (SEQUENCE). Types, attributes and
+     qualifiers come by name, objects by the time of their initial row (ties by a hash of their key), then their
+     attribute values, events by time (ties in the original order, which is GitHub's within an item), the rows that
+     belong to an event, and object-to-object rows by time. Every table is stored in id order. The ids therefore differ
+     from the full variant's: join the two by the objects' own keys (`number`, `sha`, `id`, `url`).
 
-Fix 7 is applied last. Before it, `check_commits` checks fix 2 against the full variant; after it, `fingerprint`
-(independent of ids) checks that the content is unchanged and `ids_out_of_time_order` that ids follow time. Titles
+Fix 7 is applied last. Before it, `check_commits` checks fix 2 against the full variant. After it, `fingerprint`
+(independent of ids) checks that the content is unchanged, and `ids_out_of_time_order` that ids follow time. Titles
 (dated by their renames), review states (as submitted) and branch updates (only while the pull request is open) need no
-fix: PyStack't records them as they were known; the audit checks that they stay so.
+fix, because PyStack't records them as they were known. The audit checks that they stay so.
 
-`audit` checks every file of a release folder for these leaks: `ok`, `labelled` (a documented leak of the full
-variant) or `LEAK`.
+`audit` checks every file of a release folder for these leaks and reports `ok`, `labelled` (a documented leak of the
+full variant) or `LEAK`.
 
   python -B scripts/release/leaksafe.py audit modeler/release --name modeler [--out <file.json>]
 """
@@ -63,7 +63,7 @@ background_resources()
 import duckdb
 
 STATIC_RELATIONS = ("created", "committed_by")        # hold from the moment their source exists
-SURVIVAL_LINKS = ("head", "commit")                    # E2O to a commit object that exists only if the commit survived
+SURVIVING_COMMIT_LINKS = ("head", "commit")            # E2O to a commit object that exists only if the commit survived
 EXTRACTION_TIME_ATTRIBUTES = {"external_issue": ("title", "state", "closed_at", "merged_at")}
 # author_history: the event types that get a value (with the qualifier of the account whose standing it is), and the
 # actions on someone else's item that make a maintainer
@@ -78,19 +78,19 @@ ID_TABLES = ("events", "objects", "event_to_object", "object_to_object", "event_
              "event_to_object_attribute_value")
 
 # Fields of the full variant that show something before it was known: (where, field, what it reveals, leak-safe variant)
-LEAK_PRONE = [
+LEAKING_FIELDS = [
     ("events created, commented, reviewed", "author_association",
      "GitHub's value at extraction: a newcomer whose pull request was merged shows CONTRIBUTOR on that pull request",
-     "removed; use author_history"),
+     "removed, while author_history stays"),
     ("event type committed", "the event and its time",
-     "git metadata: predates the push and is rewritten by rebases and squashes; a pull request rewritten later shows its "
-     "final commits from the start", "commits linked to the merge (contains); commits of pull requests never merged left out"),
+     "git metadata, which predates the push and is rewritten by rebases and squashes, so a pull request rewritten later "
+     "shows its final commits from the start", "commits linked to the merge (contains), commits of pull requests never merged left out"),
     ("object commit", "row time (ocel_time) and attributes",
      "timed at the git date, before the commit reached GitHub", "timed at the earliest merge that lists it (its final commit list)"),
     ("object_object", "assignee, requested_reviewer, requested_team, referenced_by",
-     "undated in OCEL 2.0: every relation ever made looks as if it held from the start", "removed; dated in the events and tables"),
+     "undated in OCEL 2.0: every relation ever made looks as if it held from the start", "removed, dated in the events and tables"),
     ("event_object", "head (pushed), commit (referenced)",
-     "the link exists only when the commit survived into a final commit list", "removed; the SHAs stay as attributes"),
+     "the link exists only when the commit survived into a final commit list", "removed, while the SHAs stay as attributes"),
     ("object external_issue", "title, state, closed_at, merged_at", "values at extraction", "removed"),
     ("object user", "login, type, url", "values at extraction (no outcome information found)", "kept in both variants"),
     ("every table", "ids (ocel_id) and the order of rows",
@@ -192,8 +192,8 @@ def order_key(columns):
 
 def order_rows(sqlite_path):
     """Store every table of an OCEL file in id order, rows unchanged. PyStack't's exporter writes rows in whatever order
-    its queries return them (unique triples in hash order, pivots in thread order), which can differ between exports;
-    in id order the stored order says nothing the ids do not (in the leak-safe variant: time order)."""
+    its queries return them (unique triples in hash order, pivots in thread order), which can differ between exports.
+    In id order, the stored order says nothing that the ids do not (in the leak-safe variant: time order)."""
     s = sqlite3.connect(Path(sqlite_path), isolation_level=None)
     s.execute("pragma foreign_keys = off")
     s.execute("begin")
@@ -235,7 +235,7 @@ def qualifier(c, ids, name):
 
 
 def event_attribute(c, ids, event_type, name):
-    """Id of a varchar attribute of an event type, added if missing; None if the event type does not exist."""
+    """Id of a varchar attribute of an event type, added if missing, or None if the event type does not exist."""
     row = c.execute("""select a.id from main.event_attributes a join main.event_types t on t.id = a.event_type_id
                        where t.description = ? and a.description = ?""", [event_type, name]).fetchone()
     if row:
@@ -453,9 +453,9 @@ def keep_static_relations(c):
     return rows
 
 
-def drop_survival_links(c):
+def drop_links_to_surviving_commits(c):
     """Fix 4. Returns the links removed per qualifier."""
-    names = "(" + ", ".join(f"'{n}'" for n in SURVIVAL_LINKS) + ")"
+    names = "(" + ", ".join(f"'{n}'" for n in SURVIVING_COMMIT_LINKS) + ")"
     rows = dict(c.execute(f"""select q.description, count(*) from main.event_to_object l join main.relation_qualifiers q
         on q.id = l.qualifier_id join main.objects o on o.id = l.object_id join main.object_types t on t.id = o.object_type_id
         where q.description in {names} and t.description = 'commit' group by 1""").fetchall())
@@ -569,7 +569,7 @@ def make_leak_safe(db):
         report = {"author_association_values_removed": drop_author_association(c),                # 1
                   "commits": commits_known_at_merge(c, ids),                                        # 2
                   "relations_removed": keep_static_relations(c),                                    # 3
-                  "survival_links_removed": drop_survival_links(c),                                 # 4
+                  "links_to_surviving_commits_removed": drop_links_to_surviving_commits(c),                                 # 4
                   "extraction_time_attributes_removed": drop_extraction_time_attributes(c)}         # 5
         report["orphan_objects_removed"] = remove_orphans(c)
         c.execute("commit")
@@ -647,8 +647,8 @@ def check_commits(full_db, safe_db):
 
 
 def closings_by_finality(s, emap):
-    """On an open OCEL file: (the qualifiers found on closings of one kind only, final or followed by a reopening, with
-    their shares; the number of `pushed` events made while their item was closed). A link that only final closings
+    """On an open OCEL file: the qualifiers found on closings of one kind only (final, or followed by a reopening) with
+    their shares, and the number of `pushed` events made while their item was closed. A link that only final closings
     carry, or only the others, tells a model at the closing whether the item will be reopened."""
     if "closed" not in emap:
         return [], 0
@@ -685,10 +685,10 @@ def closings_by_finality(s, emap):
 
 
 def order_out_of_time(s, emap, omap):
-    """Rows of an open OCEL file that come after a later row: events by `ocel_id`; by their stored order in `event`, in
-    each `event_<type>` table and in `event_object`; objects other than commits by `ocel_id` and by their stored order
-    in each `object_<type>` table, against the time of their initial row (a commit of a training or test log is timed
-    at its first link in that log, later than its id says)."""
+    """Rows of an open OCEL file that come after a later row. Events are checked by `ocel_id` and by their stored order
+    in `event`, in each `event_<type>` table and in `event_object`. Objects other than commits are checked by `ocel_id`
+    and by their stored order in each `object_<type>` table, against the time of their initial row (a commit of a
+    training or test log is timed at its first link in that log, later than its id says)."""
     s.execute("drop table if exists temp.et")
     s.execute(f"create temp table et as {event_times(emap.values())}")
     s.execute("create index temp.et_id on et(ocel_id)")
@@ -731,7 +731,7 @@ def audit_ocel(path):
     o2o = dict(s.execute(f"select ocel_qualifier, count(*) from object_object where ocel_qualifier not in {STATIC_RELATIONS} group by 1"))
     found["undated object-to-object relations that change over time"] = ", ".join(f"{k} {v:,}" for k, v in sorted(o2o.items()))
     links = dict(s.execute(f"""select eo.ocel_qualifier, count(*) from event_object eo join object o on o.ocel_id = eo.ocel_object_id
-        where o.ocel_type = 'commit' and eo.ocel_qualifier in ('{SURVIVAL_LINKS[0]}', '{SURVIVAL_LINKS[1]}') group by 1"""))
+        where o.ocel_type = 'commit' and eo.ocel_qualifier in ('{SURVIVING_COMMIT_LINKS[0]}', '{SURVIVING_COMMIT_LINKS[1]}') group by 1"""))
     found["links to commits that exist only if the commit survived"] = ", ".join(f"{k} {v:,}" for k, v in sorted(links.items()))
     if "issue" in omap and "title" in cols(f"object_{omap['issue']}"):
         renamed = s.execute(f"select count(*) from 'event_{emap['renamed']}'").fetchone()[0] if "renamed" in emap else 0
@@ -739,7 +739,7 @@ def audit_ocel(path):
         both = (s.execute(f"select count(*) from 'event_{emap['renamed']}' where title_from is not null and title_to is not null").fetchone()[0]
                 if renamed and {"title_from", "title_to"} <= set(cols(f"event_{emap['renamed']}")) else 0)
         found["titles without their history"] = ("" if renamed == both else
-            f"object_{omap['issue']}.title ({renamed - both:,} of {renamed:,} renames without both titles; {changes:,} dated changes)")
+            f"object_{omap['issue']}.title ({renamed - both:,} of {renamed:,} renames without both titles, {changes:,} dated changes)")
     else:
         found["titles without their history"] = ""
     fut = [f"{t}.{a}" for t, names in EXTRACTION_TIME_ATTRIBUTES.items() if t in omap for a in names if a in cols(f"object_{omap[t]}")]
@@ -758,8 +758,8 @@ def audit_ocel(path):
 
 
 def audit(folder, name):
-    """Every known leak in a release folder. Returns rows {variant, file, check, result}: `ok`; for the full variant
-    a found leak is `labelled` (expected, documented); anywhere else it is `LEAK`."""
+    """Every known leak in a release folder. Returns rows {variant, file, check, result}, with the result `ok`, or for
+    a found leak `labelled` in the full variant (expected and documented) and `LEAK` anywhere else."""
     folder = Path(folder)
     rows = []
 
@@ -796,7 +796,7 @@ def audit(folder, name):
         cases = base / "split" / "cases.csv"
         if cases.exists():
             rows.append({"variant": variant, "file": cases.relative_to(folder).as_posix(), "check": "outcomes of the test cases in the package",
-                         "result": "note: closing times and durations of the test cases; keep this file with the organizers if the test log is withheld"})
+                         "result": "note: closing times and durations of the test cases, so keep this file with the organisers if the test log is withheld"})
     return rows
 
 

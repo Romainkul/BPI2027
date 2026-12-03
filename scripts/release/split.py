@@ -25,7 +25,7 @@ PR) and objects that did not exist yet. The cut keeps:
   the cut; its target is added;
 - in <name>.object-relations-dated.csv, the dated history up to `end` of every relation whose source is such an object,
   from the variant's tables/object-relations-dated.csv (which also holds the requests, assignments and cross-references
-  its `object_object` leaves out); rows whose target is not in the cut are left out and counted.
+  its `object_object` leaves out). Rows whose target is not in the cut are left out and counted.
 A commit is timed at the earliest merge that lists it, which can be the merge of an item the cut leaves out (a case
 dropped by the split, or a training case for the test log). The cut times it at its first link in the cut instead, and
 dates its `committed_by` relation no earlier, so that the file shows nothing of items it does not contain. Event and
@@ -34,19 +34,20 @@ name types and attributes that first occur after the end.
 
 split: the procedure of Weytjens, H., De Weerdt, J.: Creating unbiased public benchmark datasets with data leakage
 prevention for predictive process monitoring. BPM 2021 Workshops, LNBIP 436 (2022), with pull requests as cases. A case
-runs from its opening to its last closing (the paper's code ends a case at its last event, but 99% of the Modeler's pull
-requests have later events, such as a branch deletion or a cross-reference years later); an item still open at the end
-of the log runs to the log's last event.
-1. Drop the longest cases, at most 5% of them: of the cutoffs this allows, the one that gives the largest training set.
-2. End of data = the latest end of the remaining cases; the end window is as long as the cutoff. Cases that start inside
-   it are dropped, because "we cannot be 100% certain which cases are completed"; so are items still open.
+runs from its opening to its last closing. The paper's code ends a case at its last event, but 99% of the Modeler's pull
+requests have later events, such as a branch deletion or a cross-reference years later. A pull request still open at
+the end of the log runs to the log's last event.
+1. Drop the longest cases, at most 5% of them, at the cutoff that gives the largest training set.
+2. End of data = the latest end of the remaining cases. The end window, the last period before the end of data as long
+   as the cutoff, drops the cases that start inside it, because 'we cannot be 100% certain which cases are completed'.
+   Pull requests still open are dropped too.
 3. Separation time = the start of the last `test_share` of the remaining cases.
 4. Training: the cases completed before the separation. Test: the cases still running at the separation or started
    after it, from their start. A case that starts before the separation and ends after it is in the test set only.
 Each log is cut with `window` to its own cases: the training log up to the separation, the test log up to the end of
-data, so that every label can be computed. As in the paper, only prediction moments from the separation to the start of
-the end window are scored: before it, the training log holds cases completed after the moment; after it, the cases
-that start in the end window are missing.
+data, so that every label can be computed. As in the paper, only test prefixes that end between the separation and the
+start of the end window are evaluated. Before the separation, the training log holds cases completed after the prefix.
+After the start of the end window, the cases that start in the end window are missing.
 
   python -B scripts/release/split.py window modeler/release/leak-safe --log-name modeler --end 2026-06-01 --out <folder> --name train
   python -B scripts/release/split.py split modeler/data --log-dir modeler/release/leak-safe --log-name modeler \\
@@ -223,7 +224,7 @@ def cut(log_dir, log_name, start, end, out, name, items=None):
     report["dated_relation_rows"] = len(rows)
     report["checks"]["every_dated_relation_between_objects_of_the_cut"] = not outside
     report["dated_rows_with_target_outside_cut"] = len(outside)
-    # the counts of the whole log stay with the organizers (split.json), not next to the log
+    # the counts of the whole log stay with the organisers (split.json), not next to the log
     (out / f"{name}.window.json").write_text(json.dumps({k: v for k, v in report.items() if k != "full"}, indent=2) + "\n",
                                              encoding="utf-8")
     return report
@@ -289,7 +290,7 @@ def why(c, o, best):
 
 def overlap(train, test):
     """Events and objects that are in both logs (same ids: both are cut from the same file). An event that links a
-    training case and a test case (a cross-reference between them) is in both; so are the objects it reaches."""
+    training case and a test case (a cross-reference between them) is in both, and so are the objects it reaches."""
     ids = lambda path, table: {r[0] for r in sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True).execute(
         f"select ocel_id from {table}")}
     events = ids(train, "event") & ids(test, "event")
@@ -329,7 +330,7 @@ def cmd_window(argv=None):
 def cmd_split(argv=None):
     p = argparse.ArgumentParser(description="Training and test logs by the unbiased split of Weytjens and De Weerdt "
                                             "(2022), as OCEL 2.0 files.")
-    p.add_argument("folder", type=Path, help="extraction folder (its ledger gives each item's kind at opening)")
+    p.add_argument("folder", type=Path, help="extraction folder (its recorded payloads give each item's kind at opening)")
     p.add_argument("--log-dir", type=Path, required=True, help="the leak-safe variant's folder")
     p.add_argument("--log-name", required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -368,7 +369,7 @@ def cmd_split(argv=None):
     print(text)
     failed = failed_checks(res["checks"])
     if failed:
-        raise SystemExit("split checks failed: " + "; ".join(failed))
+        raise SystemExit("split checks failed: " + ", ".join(failed))
 
 
 COMMANDS = {"window": cmd_window, "split": cmd_split}

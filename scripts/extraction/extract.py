@@ -1,12 +1,12 @@
-"""Live extraction of one GitHub repository with PyStack't (needs a token from GITHUB_TOKEN or the GitHub CLI login; it
-is never written to disk).
+"""Live extraction of one GitHub repository with PyStack't. It needs a token from GITHUB_TOKEN or the GitHub CLI login,
+and never writes the token to disk.
 
   python -B scripts/extraction/extract.py camunda/camunda-modeler --out modeler/data [--limit 300]
 
-Writes into a new folder: events.duckdb (Stack't tables), ocel.sqlite (OCEL 2.0 export), source.json.gz (the ledger of
-the GitHub payloads PyStack't read, from which rebuild.py replays the log offline) and manifest.json (the run, the
-PyStack't code and its summary: skipped items and push record counts). Every item is extracted, in any state, with the
-push records of the repository's activity record.
+Writes into a new folder: events.duckdb (Stack't tables), ocel.sqlite (OCEL 2.0 export), source.json.gz (the recorded
+GitHub payloads, from which rebuild.py replays the log offline) and manifest.json (the run, the PyStack't code and
+PyStack't's summary of skipped items and branch updates). Every issue and pull request is extracted, in any state,
+with the branch updates of the repository activity list.
 """
 import sys as _sys
 from pathlib import Path as _Path
@@ -43,8 +43,8 @@ def write_json(path, data):
 
 
 class Progress:
-    """Takes PyStack't's output and keeps only its progress in the manifest (PyStack't prints the payload of an event it
-    cannot map, which is not to be kept)."""
+    """Takes PyStack't's output and keeps only its progress in the manifest. PyStack't prints the payload of an event
+    that it cannot map, which is not to be kept."""
     def __init__(self, path, meta):
         self.path, self.meta, self.pending = path, meta, ""
 
@@ -67,7 +67,7 @@ def run(repo, folder, limit):
     manifest = folder / "manifest.json"
     db, sqlite, snap = (folder / f for f in ("events.duckdb", "ocel.sqlite", "source.json.gz"))
     if any(p.exists() for p in (db, sqlite, snap, manifest)):
-        raise SystemExit(f"{folder} already holds an extraction; extract into a new folder")
+        raise SystemExit(f"{folder} already holds an extraction: extract into a new folder")
     meta = {"repo": repo, "status": "extracting", "started_utc": now(), "limit": limit, "options": OPTIONS,
             "pystackt": pystackt_provenance(), "duckdb": duckdb.__version__}
     write_json(manifest, meta)
@@ -91,6 +91,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description="Extract one GitHub repository with PyStack't into a new folder.")
     p.add_argument("repo", help="owner/name")
     p.add_argument("--out", type=Path, required=True, help="folder for this extraction")
-    p.add_argument("--limit", type=int, default=0, help="the most recent items to extract; 0 (default) extracts all")
+    p.add_argument("--limit", type=int, default=0, help="the number of most recent items to extract (0, the default, extracts all)")
     a = p.parse_args()
     run(a.repo, a.out, a.limit or None)

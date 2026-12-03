@@ -15,12 +15,12 @@ from unittest.mock import patch
 CURATED = {"CLAassistant": "CLA service", "snyk-bot": "security scanner", "ultrazeebot": "Zeebe automation",
            "bpmn-io-bot": "bpmn-io automation"}
 SUSPECTED = {"DevAutomationInf": "automation-like name, unverified"}
-# set by the venv launcher; another Python started with them would load the wrong standard library
+# set by the venv launcher, so that another Python started with them would load the wrong standard library
 CLEAN_ENV = ("PYTHONHOME", "UV_INTERNAL__PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")
 
 
 def background_resources():
-    """Idle priority and one thread for the numeric libraries; call it before importing them."""
+    """Idle priority and one thread for the numeric libraries, to be called before importing them."""
     for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "POLARS_MAX_THREADS",
                 "NUMEXPR_NUM_THREADS", "ARROW_NUM_THREADS"):
         os.environ[key] = "1"
@@ -94,7 +94,7 @@ def run_steps(steps, log_path, select=None, from_step=None, folder=None):
     if select:
         unknown = set(select) - set(names)
         if unknown:
-            sys.exit(f"unknown steps: {sorted(unknown)}; steps are: {names}")
+            sys.exit(f"unknown steps {sorted(unknown)}, the steps are {names}")
         steps = [s for s in steps if s[0] in select]
     log_path = Path(log_path)
     if select or from_step:   # a partial run keeps the full run's log
@@ -114,4 +114,4 @@ def run_steps(steps, log_path, select=None, from_step=None, folder=None):
             out.flush()
             print(f"{name}: exit {r.returncode} ({took:.0f} s)", flush=True)
             if r.returncode:
-                sys.exit(f"step '{name}' failed; see {log_path}")
+                sys.exit(f"step '{name}' failed: see {log_path}")

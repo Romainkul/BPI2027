@@ -1,19 +1,19 @@
 """Validation of an extraction folder (events.duckdb, ocel.sqlite, source.json.gz, manifest.json). Each command writes
-a JSON report to --out (`all`: a folder of them); `integrity` and `history` fail when a check fails.
+a JSON report to --out, and `all` writes a folder of them. `integrity` and `history` fail when a check fails.
 
-  all        integrity.json, ocel-history-check.json and (live, unless --offline) audit.json, one process at a time.
+  all        integrity.json, ocel-history-check.json and, live unless --offline, audit.json, one process at a time.
   integrity  The DuckDB tables (ids, references, times), their transfer into the OCEL file, and the log against the
-             ledger, item by item: every timeline event PyStack't maps, at its time (`pushed` events come from the
-             activity record, not the timeline).
+             recorded payloads, item by item: every timeline event that PyStack't maps, at its time (`pushed` events
+             come from the repository activity list, not from the timeline).
   history    Does the OCEL 2.0 file still tell who was assigned or asked to review when? OCEL 2.0 has no dated
-             object-to-object relations, so the export keeps each (issue, person, qualifier) once; the DuckDB file keeps
-             the dated history in `object_to_object` (an addition, or a removal with qualifier_value NULL). This
-             rebuilds that history from the OCEL file's events and their links (`created`, `review_requested`,
+             object-to-object relations, so the export keeps each (issue, person, qualifier) once, while the DuckDB file
+             keeps the dated history in `object_to_object` (an addition, or a removal with qualifier_value NULL). The
+             check rebuilds that history from the OCEL file's events and their links (`created`, `review_requested`,
              `review_request_removed`, `assigned`, `unassigned`, and `cross-referenced` with its `source` link, which
-             gives `referenced_by`) and compares it with the DuckDB history of the log's items entry by entry (the author
-             of an item outside the log, an `external_issue`, has no event).
+             gives `referenced_by`) and compares it entry by entry with the DuckDB history of the log's items. The author
+             of an item outside the log, an `external_issue`, has no event.
   ocel       PM4Py's OCEL 2.0 checks of an OCEL file, and what PM4Py actually opens (run in a Python with PM4Py).
-  audit      (live) Re-fetch a stratified sample via GitHub REST and compare it with the log.
+  audit      (live) Re-fetch a stratified sample through GitHub's REST API and compare it with the log.
   reviews    (live) For sampled pull requests, the `reviewed` timeline events (what PyStack't maps) against
              `GET /pulls/{n}/reviews`, with the reviews missing from the timeline classified.
 
@@ -132,14 +132,14 @@ def integrity(study):
             mismatched.append(n)
     report = {"repository": study.source["repository"], "native_counts": counts, "duplicate_ids": duplicates,
               "ids_shared_across_tables": global_duplicate_ids, "dangling_refs": orphans, "missing_timestamps": missing_times,
-              "sqlite": transfer, "ledger": {"items": len(study.items), "skipped_by_the_extraction": sorted(study.source["skipped"]),
-                                             "items_whose_events_differ_from_the_ledger": mismatched}}
+              "sqlite": transfer, "recorded_payloads": {"items": len(study.items), "skipped_by_the_extraction": sorted(study.source["skipped"]),
+                                                        "items_whose_events_differ_from_the_record": mismatched}}
     report["failed"] = ([f"duplicate ids in {k}" for k, v in duplicates.items() if v] + [f"dangling {k}" for k, v in orphans.items() if v]
                         + [f"missing times in {k}" for k, v in missing_times.items() if v]
                         + (["ids shared across tables"] if global_duplicate_ids else [])
                         + [f"sqlite {k}: {v}" for k, v in transfer.items() if v is False or (k == "integrity" and v != "ok")
                            or (k != "integrity" and not isinstance(v, bool) and v)]
-                        + ([f"{len(mismatched)} items whose events differ from the ledger"] if mismatched else []))
+                        + ([f"{len(mismatched)} items whose events differ from the recorded payloads"] if mismatched else []))
     return report
 
 
@@ -241,7 +241,7 @@ def session():
 
 
 def get(s, url):
-    """One GET, retried on rate limits and server errors; raises on any other failure."""
+    """One GET, retried on rate limits and server errors. Any other failure raises an error."""
     for i in range(4):
         resp = s.get(url, timeout=(8, 40))
         if resp.status_code not in (429, 500, 502, 503, 504) or i == 3:
@@ -379,7 +379,7 @@ def check_reviews(study, n, seed):
 def write(path, report, failed=None):
     path.write_text(json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
     if failed:
-        raise SystemExit(f"{path.name}: " + "; ".join(failed))
+        raise SystemExit(f"{path.name}: " + ", ".join(failed))
 
 
 def parser(description, folder_help="extraction folder (events.duckdb, ocel.sqlite, source.json.gz, manifest.json)"):
@@ -397,7 +397,7 @@ def cmd_all(argv=None):
 
 
 def cmd_integrity(argv=None):
-    a = parser("The DuckDB tables, their OCEL transfer, and the log against the ledger.").parse_args(argv)
+    a = parser("The DuckDB tables, their OCEL transfer, and the log against the recorded payloads.").parse_args(argv)
     r = integrity(Study(a.folder, extraction=a.folder))
     write(a.out, r, r["failed"])
 

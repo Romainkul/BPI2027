@@ -1,18 +1,18 @@
-"""Rebuild the log offline (no API calls) from its ledger of GitHub payloads with the PyStack't in repos/pystackt, and
-record provenance; also the ledger capture and replay that extract.py uses.
+"""Rebuild the log offline (no API calls) from its recorded GitHub payloads with the PyStack't in repos/pystackt, and
+record the code that did it. This module also holds the recording and the replay that extract.py uses.
 
   python -B scripts/extraction/rebuild.py modeler/data
 
-Reads <folder>/source.json.gz (the ledger) and <folder>/manifest.json. Writes <folder>/events.duckdb (Stack't tables)
-and <folder>/ocel.sqlite (OCEL 2.0 export), and records the run under "rebuild" in the manifest: the PyStack't commit
-and branch, a SHA-256 of any uncommitted changes (so the exact code is identifiable) and the ledger's SHA-256. Existing
-output files are refused; move them away first.
+Reads <folder>/source.json.gz (the recorded payloads) and <folder>/manifest.json. Writes <folder>/events.duckdb
+(Stack't tables) and <folder>/ocel.sqlite (OCEL 2.0 export), and records the run under "rebuild" in the manifest: the
+PyStack't commit and branch, a SHA-256 of any uncommitted changes (so that the exact code is identifiable) and the
+SHA-256 of the recorded payloads. Existing output files are refused, to be moved away first.
 
-The ledger holds, of every GitHub response PyStack't reads, the fields its mapping uses, so that a replay gives the same
-tables: each item's header (number, kind, state, opening, closing and merge times) and issue fields, the mapped fields
-of its timeline events, the account profiles, the pull requests' head branches and the repository's activity record.
-Committer e-mail addresses are replaced by keys (the mapping uses them only to tell committers apart). Items that the
-extraction skipped after an error are listed and left out of a replay, as they are of the extraction.
+The record holds, of every GitHub response that PyStack't reads, the fields its mapping uses, so that a replay gives the
+same tables: each item's header (number, kind, state, opening, closing and merge times) and issue fields, the mapped
+fields of its timeline events, the account profiles, the head branches of the pull requests and the repository activity
+list. Committer e-mail addresses are replaced by keys, since the mapping uses them only to tell committers apart. Items
+that the extraction skipped after an error are listed and left out of a replay, as they are of the extraction.
 """
 import sys as _sys
 from pathlib import Path as _Path
@@ -37,7 +37,7 @@ import pystackt.extractors.github.map_data as mapper
 from pystackt.extractors.github.get_data import _get_issue_data as listing_payload
 
 ROOT = Path(__file__).resolve().parents[2]
-OPTIONS = {"only_closed": False, "push_records": True}   # every extraction: the items in every state, with push records
+OPTIONS = {"only_closed": False, "push_records": True}   # every extraction: the items in every state, with branch updates
 PROFILE = ("id", "login", "html_url", "type", "created_at")
 TEAM = ("id", "name", "slug", "html_url", "privacy")
 SOURCE = ("html_url", "number", "title", "state", "created_at", "closed_at")   # the item that made a cross-reference
@@ -93,8 +93,8 @@ def event_fields(raw, aliases):
 
 
 def capture(db, snapshot, repo, limit):
-    """Run get_github_log on `repo` (owner/name) and record, in the ledger `snapshot`, the fields of every GitHub
-    response that it reads. Returns PyStack't's summary."""
+    """Run get_github_log on `repo` (owner/name) and record in `snapshot` the fields of every GitHub response that it
+    reads. Returns PyStack't's summary."""
     owner, name = repo.split("/")
     get_issues, get_events, get_profile = extractor._get_issues, extractor._get_events, mapper._get_user_data
     get_heads, get_activity = extractor._get_pull_heads, extractor._get_repository_activity
@@ -159,8 +159,9 @@ def read_snapshot(path):
 
 
 def replay(db, data):
-    """Rebuild a log offline from a ledger. Replaces the API boundary only: PyStack't still generates every id, row and
-    table. A profile missing from the ledger (an account whose lookup failed) behaves like a deleted account."""
+    """Rebuild a log offline from its recorded payloads. Only the calls to GitHub are replaced: PyStack't still makes
+    every id, row and table. A profile missing from the record (an account whose lookup failed) behaves like a deleted
+    account."""
     items = [SimpleNamespace(raw_data=i["issue"], timeline=i["timeline"]) for i in data["items"]
              if str(i["header"]["number"]) not in data["skipped"]]
     heads = {h["number"]: {k: v for k, v in h.items() if k != "number"} for h in data["pull_heads"]}
@@ -190,26 +191,26 @@ def pystackt_provenance():
 
 def cmd_rebuild(argv=None):
     background_resources()
-    p = argparse.ArgumentParser(description="Rebuild the log offline from the folder's ledger with the PyStack't in "
+    p = argparse.ArgumentParser(description="Rebuild the log offline from the folder's recorded payloads with the PyStack't in "
                                             "repos/pystackt, and record provenance in its manifest.")
     p.add_argument("folder", type=Path)
     a = p.parse_args(argv)
-    db, lite, ledger_path = a.folder / "events.duckdb", a.folder / "ocel.sqlite", a.folder / "source.json.gz"
+    db, lite, record_path = a.folder / "events.duckdb", a.folder / "ocel.sqlite", a.folder / "source.json.gz"
     manifest_path = a.folder / "manifest.json"
-    ledger = read_snapshot(ledger_path)
+    record = read_snapshot(record_path)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if db.exists() or lite.exists():
-        raise SystemExit(f"{db} or {lite} exists; move it away first")
+        raise SystemExit(f"{db} or {lite} exists: move it away first")
     started = time.monotonic()
     with resilient_duckdb():
-        replay(db.resolve(), ledger)
+        replay(db.resolve(), record)
         export(db.resolve(), lite.resolve())
     manifest["rebuild"] = {
         "rebuilt_utc": datetime.now(timezone.utc).isoformat(), "seconds": round(time.monotonic() - started, 1),
         "output_sha256": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in (db, lite)},
         "method": "offline replay of source.json.gz through get_github_log, then export_to_ocel2",
         "pystackt": pystackt_provenance(), "options": OPTIONS,
-        "ledger_sha256": hashlib.sha256(ledger_path.read_bytes()).hexdigest(), "items_in_ledger": len(ledger["items"])}
+        "recorded_payloads_sha256": hashlib.sha256(record_path.read_bytes()).hexdigest(), "items_recorded": len(record["items"])}
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(manifest["rebuild"], indent=1))
 
