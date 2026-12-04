@@ -710,7 +710,7 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
           "only relations that hold from the moment their source exists (`created`, `committed_by`).",
           "- **Dated, in the DuckDB file** (`object_to_object`) and in `tables/object-relations-dated.csv` of each variant (in "
           "the leak-safe variant, the history of every relation, including those its OCEL and DuckDB files leave out): one row per addition or removal, "
-          "with its time. The same history can be rebuilt from the OCEL events named below, as was checked entry by entry.", "",
+          "with its time. The same history can be recovered from the OCEL events named below, as was checked entry by entry.", "",
           "| Qualifier | Source → target | Meaning | Added by | Removed by | OCEL pairs | Dated additions | Dated removals | First | Last |",
           "|---|---|---|---|---|---:|---:|---:|---|---|"]
     for qq, st, tt, added, removed, pairs, first, last in dated:
@@ -853,7 +853,7 @@ def readme(out, name, manifest, full, safe, has_split, exported_with):
         "that includes its changes. PyStack't 0.1.0 exports the same events, objects and relations from these files, but "
         "without keys and without an initial row per object, so that PM4Py then reads only the objects without attributes.", "",
         "OCEL 2.0 stores object-to-object relations without time. Who was asked to review, or assigned, at a given moment can be "
-        "rebuilt from the `review_requested`, `review_request_removed`, `assigned` and `unassigned` events and their links "
+        "recovered from the `review_requested`, `review_request_removed`, `assigned` and `unassigned` events and their links "
         "(qualifiers `requested_reviewer`, `requested_team`, `assignee`), and cross-references from the `cross-referenced` events and their `source` link. `examples/load_sql.py` shows the query. This was checked "
         "against the dated history in the DuckDB file: every entry of the log's items is recovered. `tables/object-relations-dated.csv` of each variant holds the same history ready to use.", "",
         "## Reuse", "",
