@@ -2,13 +2,14 @@
 logs (split.py) are made between the two steps, from the leak-safe variant.
 
   variants  <out>/full/<name>.duckdb and <name>.ocel.sqlite hold PyStack't's tables with author_history and their OCEL 2.0
-            export. <out>/leak-safe/ holds the same without the fields that show something before it was known (see
-            leaksafe.py). Each variant gets tables/object-relations-dated.csv, the dated object-to-object history keyed to
+            export. <out>/leak-safe/ holds the same with the fields that show something before it was known removed
+            or replaced (see leaksafe.py). Each variant gets tables/object-relations-dated.csv, the dated object-to-object history keyed to
             its ids (in the leak-safe variant also the relations it leaves out of object_object, matched by key from the
             full variant). The checks (commit links, a renumbering that keeps the content and puts ids in time order,
-            every dated relation matched), the PyStack't revision and what each change did go to --summary.
-  package   Everything around the variants (run `variants` and `split` first): full/promg/, each variant's tables/ keyed
-            to its own ids (work items, bots, dated event-to-object links, also of the training and test logs), the
+            the OCEL files against their DuckDB files, every dated relation matched), the PyStack't revision and what
+            each change did go to --summary.
+  package   Everything around the variants (run `variants` and `split` first): each variant's tables/ keyed to its own
+            ids (bots, dated event-to-object links, also of the training and test logs), the
             shared tables/leaking-fields.csv, DATA_DICTIONARY.md (generated from the built files), README.md (what a
             download of the package holds: provenance, loading and reuse), examples/, deposit.json and SHA256SUMS. Then
             the checks, written to --check: the leak audit of every file (leaksafe.audit, which the leak-safe files must
@@ -23,28 +24,29 @@ from pathlib import Path as _Path
 _sys.path[:0] = [str(_Path(__file__).resolve().parents[1] / d) for d in ("", "extraction", "release")]   # scripts/ and its folders
 import argparse
 from collections import Counter
+from contextlib import closing
 import csv
-import gzip
 import hashlib
 import json
 from pathlib import Path
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
 
-from common import automated, background_resources, env_without_venv, event_times
+from common import ITEM_TYPES, automated, background_resources, connect_duckdb, env_without_venv, event_times, open_ocel, type_tables
 
 background_resources()
-import duckdb
-from leaksafe import HISTORY_EVENTS, LEAKING_FIELDS, audit, build_variants, connect
+from leaksafe import HISTORY_EVENTS, LEAKING_FIELDS, SHA_ATTRIBUTES, audit, build_variants
+from split import failed_checks
 
 VARIANTS = ("full", "leak-safe")
 OBJECT_TYPES = {
-    "issue": ("An issue or a pull request of the repository, in any state. GitHub numbers both in one sequence and the "
-              "timeline API returns both, so `tables/work-items.csv` in each variant tells which one an item is.",
+    "issue": ("An issue of the repository, in any state. Issues and pull requests share one sequence of numbers.",
               "opening time (equals the time of its `created` event)"),
+    "pull_request": ("A pull request of the repository, in any state. GitHub's REST API gives a pull request as an issue "
+                     "with a `pull_request` field, so the two share one sequence of numbers.",
+                     "opening time (equals the time of its `created` event)"),
     "commit": ("A commit in the final commit list of one or more pull requests, one object per SHA. The leak-safe "
                "variant keeps the commits of merged pull requests only.",
                "in the full variant the committer date from the commit's metadata, which can predate the push, and in "
@@ -61,6 +63,9 @@ OBJECT_TYPES = {
 OBJECT_ATTRIBUTES = {
     ("issue", "number"): "number in the repository (`#number` on GitHub)",
     ("issue", "title"): "title, dated: the title at opening, then one change row per rename",
+    ("pull_request", "number"): "number in the repository (`#number` on GitHub)",
+    ("pull_request", "title"): "title, dated: the title at opening, then one change row per rename",
+    ("pull_request", "timeline_url"): "API address of the item's timeline",
     ("commit", "committer_date"): "leak-safe variant: the commit's git committer date (the earliest over its pull requests), "
                                   "which the full variant gives its `committed` event",
     ("issue", "timeline_url"): "API address of the item's timeline",
@@ -75,7 +80,7 @@ OBJECT_ATTRIBUTES = {
     ("team", "name"): "team name",
     ("team", "slug"): "team slug (`@<organisation>/<slug>`)",
     ("team", "privacy"): "team visibility",
-    ("team", "url"): "API address of the team",
+    ("team", "url"): "web page of the team",
     ("external_issue", "repository"): "`owner/name` of the other repository",
     ("external_issue", "number"): "its number there",
     ("external_issue", "kind"): "`issue` or `pull_request`",
@@ -88,10 +93,10 @@ OBJECT_ATTRIBUTES = {
 }
 
 E2O = {
-    "timeline_event": "the item whose timeline holds the event (an `issue` object), and on `committed` events also the commit",
+    "timeline_event": "the item whose timeline holds the event (an `issue` or `pull_request` object), and on `committed` events also the commit",
     "actor": "the account that did it (on `mentioned` and `subscribed`, the account that was mentioned or subscribed)",
     "created": "on `created` events: the item itself and its author",
-    "source": "on `cross-referenced` events: the item that mentioned this one, inside the log (`issue`) or outside it (`external_issue`)",
+    "source": "on `cross-referenced` events: the item that mentioned this one, inside the log (`issue` or `pull_request`) or outside it (`external_issue`)",
     "committer": "on `committed` events: the git identity that committed the commit (a `committer:<name>` user object, "
                  "not a GitHub account)",
     "assignee": "on `assigned` and `unassigned` events: the account assigned or unassigned",
@@ -105,6 +110,7 @@ E2O = {
 
 O2O = {
     "created": ("author of the item", "the item's `created` event", "never"),
+    ("created", "external_issue"): ("author of the item in the other repository", "its opening there (no event of the log)", "never"),
     "assignee": ("account assigned to the item", "`assigned`", "`unassigned`"),
     "requested_reviewer": ("account asked to review the pull request", "`review_requested`",
                            "`review_request_removed`, while a request answered by a review ends without a row (GitHub logs "
@@ -125,17 +131,21 @@ EVENT_ATTRIBUTES = {
     "review_state": "the state the review was submitted with: `approved`, `commented` or `changes_requested` (a later "
                     "dismissal is its own `review_dismissed` event)",
     "commit_id": "SHA of the commit: on `referenced` the commit that mentions the item, on `merged` and `closed` the "
-                 "merge commit",
+                 "merge commit, on `reviewed` the commit reviewed (in the leak-safe variant a pseudonym, see below)",
+    "review_id": "GitHub's id of the review, on `reviewed` and on the `review_dismissed` event that dismissed it",
+    "inferred_from": "full variant, on `closed`: `closed_at` for a closing that GitHub has no event for, added at the "
+                     "item's closing time without an actor",
     "state_reason": "why an issue was closed or reopened: `completed`, `not_planned`, `reopened`, ...",
     "author_history": "the author's standing as of the event, from earlier events of the log only (added by the release, "
                       "described below)",
     "title_from": "on `renamed`: the title before",
     "title_to": "on `renamed`: the title after",
-    "push_type": "on `pushed`: `push`, `force_push`, `branch_creation` (the branch's first push) or `pr_merge` (another "
-                 "pull request merged into this branch)",
+    "push_type": "on `pushed`: `push`, `force_push`, `branch_creation` (the branch's first push), or `pr_merge` and "
+                 "`merge_queue_merge` (another pull request merged into this branch, directly or through the merge queue)",
     "branch": "on `pushed`: the branch updated (`refs/heads/...`)",
-    "before_sha": "on `pushed`, and on `head_ref_force_pushed` when matched to the repository activity list: the branch head before",
-    "after_sha": "on `pushed`, and on `head_ref_force_pushed` when matched: the branch head after",
+    "before_sha": "on `pushed`, and on `head_ref_force_pushed` when matched to the repository activity list: the branch "
+                  "head before (in the leak-safe variant a pseudonym)",
+    "after_sha": "on `pushed`, and on `head_ref_force_pushed` when matched: the branch head after (in the leak-safe variant a pseudonym)",
 }
 
 EVENT_GROUPS = [
@@ -186,8 +196,9 @@ EVENT_GROUPS = [
     ("Code", {
         "committed": "full variant: a commit of the pull request's final commit list (timed by the commit's metadata, "
                      "which can predate the push)",
-        "pushed": "the pull request's branch was updated while the pull request was open, at GitHub's time, from the "
-                  "repository activity list (branches of the repository itself, from the date the list starts). A "
+        "pushed": "the pull request's branch was updated, at GitHub's time, from the repository activity list (branches "
+                  "of the repository itself, from the date the list starts). Updates count from the branch's creation, so "
+                  "some come before the pull request was opened, and updates made after it closed are left out. A "
                   "force-push that the timeline already has stays `head_ref_force_pushed`",
         "head_ref_force_pushed": "the pull request's branch was force-pushed",
         "head_ref_deleted": "the pull request's branch was deleted", "head_ref_restored": "the branch was restored",
@@ -224,9 +235,6 @@ NATIVE_TABLES = {
 }
 
 CSV_FILES = {
-    "<variant>/tables/work-items.csv": [
-        ("ocel_object_id", "OCEL id of the `issue` object"), ("issue_number", "number in the repository"),
-        ("kind_at_opening", "`issue` or `pr`, known when the item is opened")],
     "<variant>/tables/bots.csv": [
         ("ocel_object_id", "OCEL id of the `user` object"), ("login", "login"),
         ("github_type", "GitHub account type"),
@@ -238,8 +246,9 @@ CSV_FILES = {
         ("ocel_object_id", "OCEL id of the object"), ("ocel_object_type", "its object type"),
         ("ocel_qualifier", "the link's qualifier, as in OCEL `event_object`")],
     "<variant>/tables/object-relations-dated.csv": [
-        ("ocel_source_id", "OCEL id of the source object (an `issue`, or a `commit` for `committed_by`)"),
-        ("ocel_target_id", "OCEL id of the target object (`user`, `team`, `issue` or `external_issue`)"),
+        ("ocel_source_id", "OCEL id of the source object (an `issue` or `pull_request`, a `commit` for `committed_by`, an "
+                           "`external_issue` for its `created`)"),
+        ("ocel_target_id", "OCEL id of the target object (`user`, `team`, `issue`, `pull_request` or `external_issue`)"),
         ("ocel_qualifier", "relation, as in OCEL `object_object` (the leak-safe table also has the relations its `object_object` leaves out)"),
         ("ocel_time", "when it was added or removed (UTC, `YYYY-MM-DD HH:MM:SS`)"),
         ("change", "`added` or `removed`")],
@@ -254,17 +263,17 @@ CONTENTS_PLACEHOLDER = "<contents>"
 SPLIT_FILES = [
     ("train.ocel.sqlite, test.ocel.sqlite", "the training and test logs in OCEL 2.0, with the schema of the leak-safe log less "
      "the event types, object types and attributes without data in the log (a log's schema names nothing that first occurs after its end)"),
-    ("train.object-relations-dated.csv, test.object-relations-dated.csv", "the dated history, up to each log's end, of every relation whose source is one of its cases or their commits: requests, assignments, cross-references, authors and commit authors"),
+    ("train.object-relations-dated.csv, test.object-relations-dated.csv", "the dated history, up to each log's end, of every relation whose source is one of its cases, their commits or its issues: requests, assignments, cross-references, authors and committers"),
     ("train.event-objects-dated.csv, test.event-objects-dated.csv", "each log's event-to-object links with their events' times"),
-    ("train.window.json, test.window.json", "the period of each log, its row counts and its checks (the counts of the whole log are in split.json only)"),
+    ("train.window.json, test.window.json", "the period of each log, its row counts and its checks (the counts of the whole log, and the types it lacks because they first occur later, are in split.json only)"),
     ("cases.csv", "every candidate case and the set it went to, or why it was left out (it shows the test cases' outcomes)"),
-    ("train.cases.csv", "the training cases only: the rows of cases.csv that hold nothing after the separation time"),
+    ("train.cases.csv, test.cases.csv", "the cases of each log, with their ids in that log (the training cases hold nothing after the separation time)"),
     ("split.json", "the parameters of the split (with the training set size for each number of longest cases dropped), "
                    "counts and the checks of both cuts"),
 ]
 SPLIT_CASES = [
-    ("ocel_object_id", "OCEL id of the case (an `issue` object that is a pull request)"),
-    ("issue_number", "its number"),
+    ("ocel_object_id", "OCEL id of the case (a `pull_request` object) in the leak-safe log, and in `train.cases.csv` and `test.cases.csv` its id in that log"),
+    ("number", "its number"),
     ("opened", "opening time (UTC)"), ("closed", "last closing time (UTC), empty if open at the end of the data"),
     ("duration_days", "closed − opened, in days (to the end of the log if open)"),
     ("set", "`train`, `test`, `dropped: longer than the duration cutoff`, `dropped: starts in the end window` or "
@@ -272,11 +281,12 @@ SPLIT_CASES = [
 
 CARE = """## Fields and structures to treat with care
 
-The full variant keeps fields that show something before it was known. `tables/leaking-fields.csv` lists them, and the
-leak-safe variant removes them. In the full variant:
+The full variant keeps fields that show something before it was known. `tables/leaking-fields.csv` lists them with what
+the leak-safe variant does with each: it removes or replaces them, apart from a few that it keeps (the last items
+below). In the full variant:
 
-- `author_association` (on `created`, `commented`, `reviewed`) is GitHub's value at extraction time, not at the event: a
-  newcomer whose pull request was merged shows `CONTRIBUTOR` on it. Use `author_history`, computed as of the event, which
+- `author_association` (on `created`, `commented`, `reviewed`, `line-commented` and `commit-commented`) is GitHub's
+  value at extraction time, not at the event: a newcomer whose pull request was merged shows `CONTRIBUTOR` on it. Use `author_history`, computed as of the event, which
   both variants hold.
 - `committed` events are timed by commit metadata. A commit can be dated before the push that brought it, and later
   rebases and force-pushes rewrite commits, so a pull request shows its final commits from the start. `pushed` events
@@ -286,47 +296,43 @@ leak-safe variant removes them. In the full variant:
   `tables/object-relations-dated.csv` of both variants, and in the events `review_requested`, `review_request_removed`,
   `assigned`, `unassigned` and `cross-referenced` with their links (the README shows the query).
 - `head` links (on `pushed`) and `commit` links (on `referenced`) to commit objects exist only when the commit survived
-  into a final commit list.
+  into a final commit list, and a SHA in an event attribute (`commit_id`, `before_sha`, `after_sha`) is among the commit
+  objects only then.
 - Ids (`ocel_id`) and the stored order of rows follow the extraction, item by item and newest item first, so the ids of
   an item form one block whose size reflects its whole history. Do not use them as features. The leak-safe variant
   numbers them in time order.
 - The `title`, `state`, `closed_at` and `merged_at` of `external_issue` objects are values at extraction.
+- `inferred_from` marks a `closed` event that GitHub has no event for, added from the item's state at extraction. It is
+  always the item's last closing.
 
 In both variants:
 
 - Items still open at extraction are in the log, and their traces are still running (right-censored).
-- User attribute values are current values, timed at the account creation date.
+- User and team attribute values are current values, timed at the account creation date (teams at 1970-01-01).
+- GitHub shows every deleted account as one account, `ghost` (id 10137). The events of an account deleted later link
+  `ghost`, which shows the deletion from the event's time on. These events have no `author_history`, since `ghost`
+  pools the histories of all deleted accounts.
 - An object is known from the time of its initial row, while the OCEL `object` table lists every object without time.
-  In the leak-safe variant a commit object starts at the merge that lists it. Do not match a SHA in an event attribute
-  (`commit_id`, and `before_sha` and `after_sha` on `pushed`) against commit objects that start later: whether the SHA
-  is among them tells whether that commit survived into a final commit list.
+  In the leak-safe variant a commit object starts at the merge that lists it, and the SHAs in event attributes
+  (`commit_id`, `before_sha`, `after_sha`) are pseudonyms (`sha-1`, `sha-2`, ..., numbered in the order in which they
+  first appear): equal SHAs have equal pseudonyms, but no pseudonym matches a commit object.
+- GitHub has no event for a few closings. Such a closing is added at the item's closing time, without an actor. It is
+  always the item's last closing, while few of GitHub's own closings lack an actor, so a closing without an actor is
+  nearly always final. Leave such closings out when predicting reopenings.
 - Events in the same second have no reliable order, for example `merged` and `closed`.
-- Event attributes other than `author_association` and `author_history` come from the timeline event itself and describe
-  the event when it happened.
+- Event attributes describe the event when it happened. They come from the timeline event itself, except
+  `author_association` (a value at extraction), `author_history` (added by the release), `inferred_from` (from the
+  item's state at extraction) and the attributes of `pushed` events and the SHAs of matched `head_ref_force_pushed`
+  events (from the repository activity list).
 - `pushed` events cover the branches of the repository itself (not forks), from the date the repository activity list
-  starts, which is the time of the first `pushed` event. Updates before the opening of a pull request are branch work
-  that is known once the pull request exists.
+  starts, which is the time of the first `pushed` event. Updates count from the branch's creation, so updates made
+  before the opening of a pull request are linked to it and show at their time that a pull request will be opened from
+  the branch. Both variants keep them as the pull request's own branch work.
 """
-
-def work_items(db, record, out):
-    """Whether each item is an issue or a pull request, which is known at its opening and which OCEL does not keep (one
-    `issue` type holds both)."""
-    kind = {i["header"]["number"]: i["header"]["kind"] for i in json.loads(gzip.decompress(Path(record).read_bytes()))["items"]}
-    with connect(db, read_only=True) as c:
-        rows = c.sql("""select o.id, o.description from main.objects o join main.object_types t
-            on t.id=o.object_type_id where t.description='issue' order by o.id""").fetchall()
-    with out.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["ocel_object_id", "issue_number", "kind_at_opening"])
-        for oid, desc in rows:
-            n = int(desc.lstrip("#"))
-            w.writerow([oid, n, kind[n]])
-    return len(rows)
-
 
 def bots(db, out):
     """Automated accounts (common.automated): GitHub type Bot, a curated list of automation accounts typed User, and name patterns."""
-    with connect(db, read_only=True) as c:
+    with connect_duckdb(db, read_only=True) as c:
         rows = c.sql("""select o.id, max(case when a.description='login' then v.attribute_value end),
                                max(case when a.description='type' then v.attribute_value end)
                         from main.objects o join main.object_types t on t.id=o.object_type_id and t.description='user'
@@ -364,7 +370,7 @@ def dated_relations(db, out, history_from=None):
     rows_of = lambda d: f"""select r.source_object_id as so, r.target_object_id as tg, q.description as q, r.timestamp as ts,
             r.qualifier_value is null as removed, r.id as k
         from {d}.main.object_to_object r join {d}.main.relation_qualifiers q on q.id = r.qualifier_id"""
-    with duckdb.connect(config={"threads": 1}) as c:
+    with connect_duckdb() as c:
         c.execute(f"attach '{Path(db).as_posix()}' as v (read_only)")
         if history_from is None:
             c.execute(f"create temp table r as {rows_of('v')}")
@@ -392,12 +398,12 @@ def dated_relations(db, out, history_from=None):
 
 
 def dated_event_objects(ocel_sqlite, out):
-    """Every event-to-object link with the time and type of its event, as one table. OCEL 2.0 keeps the time in each
-    event type's own table; this saves the join."""
-    s = sqlite3.connect(f"file:{Path(ocel_sqlite).as_posix()}?mode=ro", uri=True)
-    maps = [m for (m,) in s.execute("select ocel_type_map from event_map_type")]
+    """Every event-to-object link with the time and type of its event, as one table, which saves the join with the table
+    of each event type that OCEL 2.0 keeps the time in."""
+    s = open_ocel(ocel_sqlite)
     rows = s.execute(f"""select eo.ocel_event_id, e.ocel_type, t.ocel_time, eo.ocel_object_id, o.ocel_type, eo.ocel_qualifier
-        from event_object eo join event e on e.ocel_id = eo.ocel_event_id join ({event_times(maps)}) t on t.ocel_id = eo.ocel_event_id
+        from event_object eo join event e on e.ocel_id = eo.ocel_event_id
+        join ({event_times(type_tables(s, "event").values())}) t on t.ocel_id = eo.ocel_event_id
         join object o on o.ocel_id = eo.ocel_object_id
         order by t.ocel_time, cast(eo.ocel_event_id as integer), eo.ocel_qualifier, cast(eo.ocel_object_id as integer)""")
     n = 0
@@ -428,6 +434,7 @@ def variants_section(full_db, full_ocel, safe_db, safe_ocel, report):
     removed = r.get("relations_removed") or {}
     surviving = r.get("links_to_surviving_commits_removed") or {}
     extra = r.get("extraction_time_attributes_removed") or {}
+    shas = r.get("shas_in_event_attributes_replaced") or {}
     diffs = [
         ("`author_association`", f"{r.get('author_association_values_removed', 0):,} values removed, while `author_history` stays in both"),
         ("Commits", f"{cm.get('committed_events_removed', 0):,} `committed` events removed. In their place, {cm.get('contains_links', 0):,} `contains` links "
@@ -439,13 +446,17 @@ def variants_section(full_db, full_ocel, safe_db, safe_ocel, report):
         ("Relations that change over time", ("removed from the object-to-object tables (dated rows of the DuckDB file): " + ", ".join(f"`{k}` {v:,}" for k, v in sorted(removed.items()))
                                              + ". Their dated history is in the events and in `leak-safe/tables/object-relations-dated.csv`") if removed else "none"),
         ("Links that exist only if a commit survived", ", ".join(f"`{k}` {v:,}" for k, v in sorted(surviving.items())) + " removed"),
-        ("`external_issue` values at extraction", ", ".join(f"`{k}` {v:,}" for k, v in extra.items()) + " removed"),
+        ("SHAs in event attributes", f"{shas.get('values', 0):,} values (`commit_id`, `before_sha`, `after_sha`) of {shas.get('shas', 0):,} "
+                                     "SHAs replaced by pseudonyms (`sha-1`, `sha-2`, ..., in the order in which they first appear), which "
+                                     "keep equal SHAs equal but match no commit object"),
+        ("Values at extraction", ", ".join(f"`{k}` {v:,}" for k, v in extra.items()) + " removed"),
         ("Ids", (f"all {sum(r['ids_renumbered'].values()):,} rows " if r.get("ids_renumbered") else "all rows ")
                 + "numbered anew in time order (events by time, objects by the time of their initial row), and every table "
                 "stored in that order (in the DuckDB and the OCEL file). In the full variant the ids follow the extraction, "
                 "item by item, so that an item's ids form one block whose size reflects its whole history."),
         ("Export", "in both variants, the OCEL file is `pystackt.export_to_ocel2` of the DuckDB file next to it, with the "
-                   "PyStack't revision named in the README"),
+                   "PyStack't revision named in the README, and its rows then stored in id order (a new export holds the same "
+                   "rows, not necessarily in that order)"),
     ]
     L = ["The package holds the log twice, each time as a DuckDB file in PyStack't's Stack't format (it can be loaded and "
          "exported again with PyStack't) and as an OCEL 2.0 file exported from it by PyStack't. The leak-safe variant has fewer "
@@ -454,8 +465,9 @@ def variants_section(full_db, full_ocel, safe_db, safe_ocel, report):
          "- **`full/`** is PyStack't's output, with one added event attribute, `author_history`. It keeps everything, including "
          "fields that show something before it was known (`tables/leaking-fields.csv`, and the last section). Use it for "
          "discovery, descriptive analysis and further exports.",
-         "- **`leak-safe/`** removes every such field, so that a model or a time-based analysis cannot use the future through "
-         "it. Use it for prediction and any analysis of what was known when. The training and test logs are made from it.", "",
+         "- **`leak-safe/`** removes or replaces these fields, so that a model or a time-based analysis cannot use the future "
+         "through them. It keeps a few, which `tables/leaking-fields.csv` marks `kept` with the reason. Use it for prediction "
+         "and any analysis of what was known when. The training and test logs are made from it.", "",
          "| | `full/` | `leak-safe/` |", "|---|---|---|"] + [f"| {a} | {b} | {c} |" for a, b, c in rows] + ["",
          "What the leak-safe variant changes:", "", "| Field | Change |", "|---|---|"] + [f"| {a} | {b} |" for a, b in diffs] + [""]
     return L
@@ -468,11 +480,12 @@ def split_section(split):
     sep, ws = (c[k][:16].replace("T", " ") for k in ("separation", "end_window_start"))
     L = ["Made from the leak-safe log by the unbiased split of Weytjens and De Weerdt (2022), with the "
          f"{s['cases_total']:,} pull requests as cases, each from its opening to its last closing "
-         f"({s['open_at_end_of_data']:,} still open at the end of data):", "",
+         f"({s['open_at_end_of_data']:,} still open at the end of data, which are dropped):", "",
          f"1. The longest cases are dropped, at most 5%: of the cutoffs this allows, the one that gives the largest training "
          f"set. It drops the {s['dropped_long']:,} pull requests ({c['trim']:.1%}) open longer than {c['duration_cutoff_days']} days.",
          f"2. Cases that start in the last {c['duration_cutoff_days']} days before the end of data ({c['end_of_data'][:10]}), "
-         f"from {c['end_window_start'][:10]}, are dropped ({s['dropped_end_window']:,}): which of them will be complete is not certain.",
+         f"from {c['end_window_start'][:10]}, are dropped ({s['dropped_end_window']:,}): which of them will be complete is not certain. "
+         f"The pull requests still open at the end of data that started earlier are dropped too ({s['dropped_open']:,}).",
          f"3. The separation time, {sep} UTC, is the start of the last {s['test_share']:.0%} of the remaining cases.",
          f"4. Training: the {s['train_cases']:,} pull requests completed before the separation. Test: the {s['test_cases']:,} still "
          f"running at the separation or started after it ({s['test_cases_started_before_separation']:,} started before it, "
@@ -481,12 +494,17 @@ def split_section(split):
          f"that end between the separation and the start of the end window ({sep} to {ws} UTC) are evaluated.", "",
          "Each log keeps only its own period and its own cases:", "",
          f"- **Events.** The training log holds the events before the separation ({tr['event']:,}), the test log those up to the end "
-         f"of data ({te['event']:,}). Both hold only events linked to one of their cases.",
+         f"of data ({te['event']:,}). Both hold the events linked to one of their cases, and the events of issues linked to no "
+         "other pull request.",
          f"- **Event-to-object links** go with their events ({tr['event_object']:,} and {te['event_object']:,}).",
          f"- **Object-to-object relations** are those of the leak-safe log, which hold from the start (`created`, `committed_by`), "
-         f"kept when their source is one of the log's cases or one of their commits ({tr['object_object']:,} and {te['object_object']:,}). "
-         "An item that only mentions a case is in the log as the `source` of a `cross-referenced` event, without its relations. The dated history of every "
-         f"relation of its cases up to its end, requests and assignments included, is in `<log>.object-relations-dated.csv` "
+         f"kept when their source is one of the log's cases, one of their commits or one of its issues ({tr['object_object']:,} and {te['object_object']:,}). "
+         "A pull request outside the cases appears only in cross-references between it and a case: as the `source` of a "
+         "case's `cross-referenced` event, or as the item (`timeline_event`) of a `cross-referenced` event whose source is a "
+         f"case (training log: {s['train_log']['cross_references_on_other_pull_requests']:,}, test log: "
+         f"{s['test_log']['cross_references_on_other_pull_requests']:,}). It has none of its other events and "
+         "relations, so take the cases from `train.cases.csv`, not from the pull requests of the log. The dated history of every "
+         f"relation of its cases and issues up to its end, requests and assignments included, is in `<log>.object-relations-dated.csv` "
          f"({s['train_log']['dated_relation_rows']:,} and {s['test_log']['dated_relation_rows']:,} rows).",
          f"- **Objects** are those the kept links reach ({tr['object']:,} and {te['object']:,}), with their attribute values up to the log's end.",
          "- **Commits** are timed at the earliest merge in the log that lists them. In the leak-safe log that merge can be "
@@ -494,20 +512,31 @@ def split_section(split):
          "Such a commit is timed at its first link in the log instead: "
          f"{s['train_log'].get('commits_timed_at_their_first_link_in_the_cut', 0):,} in the training log and "
          f"{s['test_log'].get('commits_timed_at_their_first_link_in_the_cut', 0):,} in the test log.",
-         "- **Checks.** split.json holds the checks of both cuts. The leak audit and PM4Py's OCEL 2.0 checks of both logs "
-         "passed with those of the two variants.",
-         "- **In both logs.** An event that links a training case and a test case is in both logs, with the objects it reaches ("
+         "- **Ids.** Each log numbers its objects anew from 1, by the time of their initial row, then its events, by time, "
+         "and its SHA pseudonyms in the order of their first value, so that neither says anything of the rows it leaves out. "
+         "`cases.csv` gives the ids of the leak-safe log, and `train.cases.csv` and `test.cases.csv` those of each log. A "
+         "log cut with `split.py window` has ids of its own too, so match its cases to `cases.csv` by `number`.",
+         "- **Checks.** split.json holds the checks of both cuts and of the two sets against the DuckDB file. The build of "
+         "the package fails unless these pass, and unless the leak audit and PM4Py's OCEL 2.0 checks pass on both logs and "
+         "both variants.",
+         "- **In both logs** (with other ids in each). The events of issues before the separation are in both logs, since "
+         "both logs start at the beginning of the data, and so is an event that links a training case and a test case, with "
+         "the objects these reach ("
          + (", ".join(f"`{k}` {v:,}" for k, v in s.get("in_both_logs", {}).get("event_types", {}).items()) or "none in this split")
          + "). Objects in both: "
          + (", ".join(f"{v:,} `{k}`" for k, v in s.get("in_both_logs", {}).get("objects", {}).items()) or "none") + ".",
          f"- **Which cases each set holds.** A case of either log closed within {c['duration_cutoff_days']} days, so pull "
          "requests that stay open longer, often abandoned, are in neither log: results on the split describe pull requests "
          "that close within that time.", "",
-         "**A hidden test set.** Only `train.*` holds nothing after the separation. Everything else shows the test period or "
-         "its outcomes: `test.*`, `cases.csv` (closing times and durations), `split.json`, and both whole variants and their "
+         "**A hidden test set.** Only `train.*` holds nothing after the separation, apart from the values that "
+         "`tables/leaking-fields.csv` marks kept: values at extraction of accounts, teams and the items outside the log that "
+         "identify them, the account `ghost` (which shows that an account was deleted later), and closings without an actor "
+         "(which show that no reopening followed up to the extraction). Everything else shows the test period or its "
+         "outcomes: `test.*`, `cases.csv` (closing times and durations), `split.json`, and both whole variants and their "
          "`tables/`. A challenge that withholds the test set gives participants `train.*` (with `train.cases.csv`) only. "
-         "Test prefixes are cut with `split.py window` at a time, which removes every relation and object row after it. A "
-         "per-case prefix that only deletes events would leave commit objects and `committed_by` rows that start at the merge.", "",
+         "Test prefixes are cut with `split.py window` at a time, which removes every relation and object row after it (and "
+         "gives ids of its own, so cases are matched by `number`). A per-case prefix that only deletes events would leave "
+         "commit objects and `committed_by` rows that start at the merge.", "",
          "| File | Holds |", "|---|---|"] + [f"| `{f}` | {m} |" for f, m in SPLIT_FILES] + ["",
          "`cases.csv`", "", "| Column | Meaning |", "|---|---|"] + [f"| `{c_}` | {m} |" for c_, m in SPLIT_CASES] + [""]
     return L
@@ -529,7 +558,7 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
         undocumented.append(key)
         return "(not yet described)"
 
-    with connect(db, read_only=True) as c:
+    with connect_duckdb(db, read_only=True) as c:
         q = lambda sql: c.sql(sql).fetchall()
         objs = dict(q("""select t.description, count(*) from main.objects o join main.object_types t on t.id=o.object_type_id group by 1"""))
         oattrs = q("""select t.description, a.description, a.datatype, count(v.id), count(distinct v.attribute_value)
@@ -551,6 +580,8 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
         no_actor = dict(q("""select et.description, count(*) from main.events e join main.event_types et on et.id=e.event_type_id
                              where not exists (select 1 from main.event_to_object l join main.relation_qualifiers qq on qq.id=l.qualifier_id
                                                where l.event_id=e.id and qq.description='actor') group by 1"""))
+        inferred = q("""select count(*) from main.event_attribute_values v join main.event_attributes a on a.id=v.event_attribute_id
+                        where a.description='inferred_from'""")[0][0]
         eattr_filled = q("""select a.description, et.description, count(v.id), count(distinct v.attribute_value) from main.event_attributes a
                             join main.event_types et on et.id=a.event_type_id left join main.event_attribute_values v on v.event_attribute_id=a.id
                             group by all order by 1, 3 desc""")
@@ -570,14 +601,14 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
                                 join main.relation_qualifiers qq on qq.id=l.qualifier_id and qq.description='timeline_event'
                                 join main.objects o on o.id=l.object_id join main.object_types t on t.id=o.object_type_id and t.description='commit'
                                 group by 1 having count(*) > 1)""")[0][0]
-    s = sqlite3.connect(f"file:{Path(ocel_sqlite).as_posix()}?mode=ro", uri=True)
+    s = open_ocel(ocel_sqlite)
     tables = [r[0] for r in s.execute("select name from sqlite_master where type='table' order by name")]
     columns = {t: [r[1] for r in s.execute(f"pragma table_info('{t}')")] for t in tables}
     rows = {t: s.execute(f"select count(*) from '{t}'").fetchone()[0] for t in tables}
-    emap = dict(s.execute("select ocel_type, ocel_type_map from event_map_type"))
-    omap = dict(s.execute("select ocel_type, ocel_type_map from object_map_type"))
-    static = dict(((qq, tt), n) for qq, tt, n in s.execute(
-        """select oo.ocel_qualifier, o.ocel_type, count(*) from object_object oo join object o on o.ocel_id=oo.ocel_target_id group by 1, 2"""))
+    emap, omap = type_tables(s, "event"), type_tables(s, "object")
+    static = dict(((qq, st, tt), n) for qq, st, tt, n in s.execute(
+        """select oo.ocel_qualifier, a.ocel_type, b.ocel_type, count(*) from object_object oo join object a on a.ocel_id=oo.ocel_source_id
+           join object b on b.ocel_id=oo.ocel_target_id group by 1, 2, 3"""))
     changes = dict(s.execute(" union all ".join(
         f"select '{t}', count(*) from 'object_{m}' where ocel_changed_field is not null" for t, m in omap.items())))
     s.close()
@@ -595,9 +626,8 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
     L += [H("Files"), "", "| File | Role |", "|---|---|",
           f"| `full/{title}.duckdb` | PyStack't's native Stack't tables (DuckDB) with `author_history`: everything extracted, with the dated object-to-object history |",
           f"| `full/{title}.ocel.sqlite` | its OCEL 2.0 export (relational SQLite) |",
-          f"| `full/promg/{title}/` | PromG export of the full variant: `data/event_log.csv` and one `data/object_<type>.csv` per object type, with JSON headers in `json_files/` |",
-          f"| `leak-safe/{title}.duckdb`, `leak-safe/{title}.ocel.sqlite` | the same log without the fields that show something before it was known, with ids in time order |",
-          "| `<variant>/tables/` | companion tables keyed to that variant's OCEL ids: `work-items.csv`, `bots.csv`, `object-relations-dated.csv` (the dated object-to-object history), `event-objects-dated.csv` (every event-to-object link with its event's time and type) |",
+          f"| `leak-safe/{title}.duckdb`, `leak-safe/{title}.ocel.sqlite` | the same log with the fields that show something before it was known removed or replaced (apart from those `tables/leaking-fields.csv` marks kept), with ids in time order |",
+          "| `<variant>/tables/` | companion tables keyed to that variant's OCEL ids: `bots.csv`, `object-relations-dated.csv` (the dated object-to-object history), `event-objects-dated.csv` (every event-to-object link with its event's time and type) |",
           *(["| `leak-safe/split/` | training and test logs made from the leak-safe log by the unbiased split of Weytjens and De Weerdt |"] if has_split else []),
           "| `tables/leaking-fields.csv` | the fields of the full variant that show something before it was known, and what the leak-safe variant does with them |", ""]
 
@@ -605,17 +635,18 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
         L += [H("The two variants"), ""] + variants_section(db, ocel_sqlite, *variants)
 
     L += [H("Identifiers"), "",
-          "- The OCEL `ocel_id` of an event or object is its DuckDB `events.id` or `objects.id`, written as text. The CSV files "
-          "of a variant (`<variant>/tables/`, and `split/` in the leak-safe one) use that variant's ids (`ocel_object_id`, "
-          "`ocel_source_id`, `ocel_target_id`).",
+          "- In each variant, the OCEL `ocel_id` of an event or object is its DuckDB `events.id` or `objects.id`, written as text. The CSV files "
+          "of a variant (`<variant>/tables/`) use that variant's ids (`ocel_object_id`, `ocel_source_id`, `ocel_target_id`), "
+          "and those of `leak-safe/split/` the ids of their log, except `cases.csv`, which uses the leak-safe log's.",
           "- The ids differ between the variants. In the full variant they are PyStack't's, given in the order of extraction, "
           "item by item: the ids of an item form one block whose size reflects its whole history, so they must not be used "
           "as features. The leak-safe variant numbers all rows anew in time order (events by time, objects by the time of "
-          "their initial row). In both variants, every table of the DuckDB and the OCEL file is stored in id order.",
-          "- The DuckDB `objects.description` is a readable key: `#<number>` (issue), `sha:<SHA>` (commit), `user:<GitHub id>` or "
+          "their initial row). The training and test logs number their objects anew from 1 and then their events, each in "
+          "time order. In every file, every table is stored in id order.",
+          "- The DuckDB `objects.description` is a readable key: `#<number>` (issue or pull request), `sha:<SHA>` (commit), `user:<GitHub id>` or "
           "`committer:<git name>` (user), `team:<GitHub id>` (team), `external:<owner>/<repo>#<number>` (external_issue). "
           "The OCEL file does not carry these keys: the attributes `number`, `sha`, `id` and `url` identify the objects there.",
-          "- Issues and pull requests share one number sequence in the repository, and `issue.number` is that number.",
+          "- Issues and pull requests share one number sequence in the repository, and `number` of an `issue` or `pull_request` is that number.",
           "- All times are UTC with second precision.", ""]
 
     L += [H("OCEL 2.0 tables"), "",
@@ -686,9 +717,13 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
         L += [f"| `{t}` | {evs[t][0]:,} | {str(evs[t][1])[:10]} | {str(evs[t][2])[:10]} | {', '.join(by_type.get(t, []))} |" for t in rest]
         L.append("")
     missing = {t: n for t, n in no_actor.items() if t not in ("created", "committed")}
-    L += ["`created` and `committed` events carry the author or committer under their own qualifier instead of `actor`. "
-          "GitHub's payload names no account for " + ", ".join(f"{n:,} `{t}`" for t, n in sorted(missing.items(), key=lambda x: -x[1])) +
-          " events, which therefore have no `actor` link.", ""]
+    if inferred:   # the closings added from the item's state at extraction, which GitHub has no event for
+        missing["closed"] -= inferred
+    named = ", ".join(f"{n:,} `{t}`" for t, n in sorted(missing.items(), key=lambda x: -x[1]) if n)
+    L += ["`created` and `committed` events carry the author or committer under their own qualifier instead of `actor`."
+          + (f" GitHub's payload names no account for {named} events, which therefore have no `actor` link." if named else "")
+          + (f" The {inferred:,} closings added from the item's state at extraction (`inferred_from`) have no `actor` link "
+             "either." if inferred else ""), ""]
 
     qual_counts = {}
     for et, qq, ot, n in links:
@@ -703,7 +738,8 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
           "| Qualifier | Meaning | Object types | Event types | Links |", "|---|---|---|---:|---:|"]
     for qq, (n, ets, ots) in sorted(qual_counts.items(), key=lambda x: -x[1][0]):
         L.append(f"| `{qq}` | {meaning(E2O, qq)} | {', '.join(f'`{o}`' for o in sorted(ots))} | {len(ets)} | {n:,} |")
-    L.append(f"| `contains` | {E2O['contains']} | `commit` | | leak-safe only |")
+    if variants:
+        L.append(f"| `contains` | {E2O['contains']} | `commit` | | leak-safe only |")
 
     L += ["", H("Object-to-object relations"), "",
           "The relations exist in two forms:", "",
@@ -716,8 +752,9 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
           "| Qualifier | Source → target | Meaning | Added by | Removed by | OCEL pairs | Dated additions | Dated removals | First | Last |",
           "|---|---|---|---|---|---:|---:|---:|---|---|"]
     for qq, st, tt, added, removed, pairs, first, last in dated:
-        _, by, rem = O2O.get(qq, ("", "?", "?"))
-        L.append(f"| `{qq}` | `{st}` → `{tt}` | {meaning(O2O, qq)} | {by} | {rem} | {static.get((qq, tt), 0):,} | {added:,} | {removed:,} | "
+        key = (qq, st) if (qq, st) in O2O else qq   # a meaning of its own for some source types
+        _, by, rem = O2O.get(key, ("", "?", "?"))
+        L.append(f"| `{qq}` | `{st}` → `{tt}` | {meaning(O2O, key)} | {by} | {rem} | {static.get((qq, st, tt), 0):,} | {added:,} | {removed:,} | "
                  f"{str(first)[:10]} | {str(last)[:10]} |")
     if variants:
         L.append(f"| `committed_by` | `commit` → `user` | {O2O['committed_by'][0]} | {O2O['committed_by'][1]} | never | leak-safe only | | | | |")
@@ -727,8 +764,10 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
           "event of the issue, from the pull request (`source`).", ""]
 
     L += [H("Event attributes"), "",
-          "Extended attributes (all but `author_association` and `author_history`) are read from the timeline event itself and "
-          "describe the event when it happened.", "", "| Attribute | Meaning | Filled on | Values | Distinct | Most frequent |", "|---|---|---|---:|---:|---|"]
+          "Event attributes describe the event when it happened. They are read from the timeline event itself, except "
+          "`author_association` (a value at extraction), `author_history` (added by the release), `inferred_from` (from the "
+          "item's state at extraction) and the attributes of `pushed` events and the SHAs of matched `head_ref_force_pushed` "
+          "events (from the repository activity list).", "", "| Attribute | Meaning | Filled on | Values | Distinct | Most frequent |", "|---|---|---|---:|---:|---|"]
     per_attr = {}
     for a, et, n, k in eattr_filled:
         per_attr.setdefault(a, [[], 0, attr_distinct.get(a, 0), []])
@@ -741,25 +780,24 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
     for a, v, n in top_values:
         tops.setdefault(a, []).append(f"{md(v)} ({n:,})")
     for a, (filled, n, k, empty) in sorted(per_attr.items()):
-        top = "" if a in ("before_sha", "after_sha", "commit_id", "title_from", "title_to") else ", ".join(tops.get(a, []))
+        top = "" if a in SHA_ATTRIBUTES + ("title_from", "title_to") else ", ".join(tops.get(a, []))
         L.append(f"| `{a}` | {meaning(EVENT_ATTRIBUTES, a)} | {', '.join(filled)} | {n:,} | {k:,} | {top} |")
     for a, (filled, n, k, empty) in sorted(per_attr.items()):
         if empty:
             with_column = [et for et in empty if a in columns.get(f"event_{emap.get(et, et)}", [])]
             L += ["", f"PyStack't also declares `{a}` for {len(empty)} event types where GitHub gives no value"
                   + (f", and {len(with_column)} of their OCEL tables carry the empty column." if with_column else ", and their OCEL tables have no such column.")]
-    hist = Counter()
-    with sqlite3.connect(f"file:{Path(ocel_sqlite).as_posix()}?mode=ro", uri=True) as h:
-        for et in HISTORY_EVENTS:
-            if "author_history" in columns.get(f"event_{emap.get(et, et)}", []):
-                hist.update(dict(h.execute(f"select author_history, count(*) from 'event_{emap.get(et, et)}' group by 1")))
+    hist, hist_types = Counter(), [et for et in HISTORY_EVENTS if "author_history" in columns.get(f"event_{emap.get(et, et)}", [])]
+    with closing(open_ocel(ocel_sqlite)) as h:
+        for et in hist_types:
+            hist.update(dict(h.execute(f"select author_history, count(*) from 'event_{emap[et]}' group by 1")))
     if hist:
         L += ["", "**`author_history`** (added by the release to both variants, in the DuckDB and the OCEL file) is the "
               "author's standing in the repository as of the event, from earlier events of the log only: `maintainer` (acted on "
               "someone else's item with triage or write access before), `contributor` (authored a pull request merged before), "
-              "`returning` (opened an issue or pull request before), `first-time`. Unlike `author_association` it cannot reveal "
-              "an outcome. Values on `created`, `commented` and `reviewed`: "
-              + ", ".join(f"{k} {v:,}" for k, v in hist.most_common()) + "."]
+              "`returning` (opened an issue or pull request before), `first-time`. Unlike `author_association` it shows nothing "
+              "of later events. Events of the account `ghost`, which stands for every deleted account, have none. Values on " + ", ".join(f"`{et}`" for et in hist_types[:-1]) + (" and " if len(hist_types) > 1 else "")
+              + f"`{hist_types[-1]}`: " + ", ".join(f"{k} {v:,}" for k, v in hist.most_common()) + "."]
     L.append("")
 
     L += [H("Companion CSV files"), ""]
@@ -770,8 +808,9 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
         L += [H("Training and test logs (`leak-safe/split/`)"), ""] + split_section(split)
     L += [H("Native DuckDB tables (Stack't format)"), "",
           f"`{title}.duckdb` holds PyStack't's tables in schema `main` (and PyStack't's views in schema `statistics`). The OCEL "
-          "file next to it is exported from them, and `pystackt.export_to_ocel2(quack_db, 'main', 'ocel2', sqlite_db)` gives it again "
-          "with the PyStack't revision named in the README (0.1.0 writes no initial object rows and no keys).", "",
+          "file next to it is exported from them, and `pystackt.export_to_ocel2(quack_db, 'main', 'ocel2', sqlite_db)` gives its rows "
+          "again with the PyStack't revision named in the README (0.1.0 writes no initial object rows and no keys). The release "
+          "stores them in id order, which a new export does not.", "",
           "| Table | Holds |", "|---|---|"] + [f"| `{t}` | {m} |" for t, m in NATIVE_TABLES.items()] + [""]
 
     L += [care.replace("## Fields and structures to treat with care", H("Fields to treat with care"))]
@@ -782,7 +821,7 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
 
 def counts(db, ocel_sqlite):
     """Sizes of a variant: its DuckDB file and its OCEL file."""
-    with connect(db, read_only=True) as c:
+    with connect_duckdb(db, read_only=True) as c:
         one = lambda sql: c.sql(sql).fetchone()[0]
         out = {"events": one("select count(*) from main.events"), "event_types": one("select count(*) from main.event_types"),
                "objects": one("select count(*) from main.objects"), "e2o": one("select count(*) from main.event_to_object"),
@@ -790,7 +829,7 @@ def counts(db, ocel_sqlite):
                "objects_by_type": c.sql("""select t.description, count(*) from main.objects o join main.object_types t
                    on t.id=o.object_type_id group by 1 order by 2 desc""").fetchall(),
                "first": str(one("select min(timestamp) from main.events"))[:10], "last": str(one("select max(timestamp) from main.events"))[:10]}
-    s = sqlite3.connect(f"file:{Path(ocel_sqlite).as_posix()}?mode=ro", uri=True)
+    s = open_ocel(ocel_sqlite)
     out["ocel_o2o"] = s.execute("select count(*) from object_object").fetchone()[0]
     out["ocel_qualifiers"] = ", ".join(f"`{q}`" for (q,) in s.execute("select distinct ocel_qualifier from object_object order by 1"))
     s.close()
@@ -817,31 +856,34 @@ def readme(out, name, manifest, full, safe, has_split, exported_with):
         "and the updates of pull request branches, as an object-centric event log in OCEL 2.0 format and in PyStack't's Stack't format.", "",
         "## Two variants", "",
         "| | `full/` | `leak-safe/` |", "|---|---|---|",
-        "| What it is | PyStack't's output, with `author_history` added | the same log without the fields that show something before it was known |",
+        "| What it is | PyStack't's output, with `author_history` added | the same log with the fields that show something before it was known removed or replaced, apart from a few it keeps and lists |",
         "| Use it for | discovery, descriptive analysis, further exports with PyStack't | prediction, analyses of what was known when, the training and test logs |",
         f"| Events | {full['events']:,} of {full['event_types']} types | {safe['events']:,} of {safe['event_types']} types |",
         f"| Objects | {objects(full)} | {objects(safe)} |",
         f"| Event-to-object links | {full['e2o']:,} | {safe['e2o']:,} |", "",
-        "The leak-safe variant removes what the full variant shows before it was known: GitHub's `author_association` (a value "
+        "The leak-safe variant removes these fields of the full variant, which show something before it was known: GitHub's `author_association` (a value "
         "at extraction), commit events dated by git (a merged pull request is linked to its final commits from its merge "
         "instead, and the commits of pull requests never merged are only in the full variant), object-to-object relations that "
-        "change over time (they stay dated in the events), links that exist only for commits that survived, and the values at "
-        "extraction of items outside the log. It also numbers events and objects anew in time order. "
-        "`tables/leaking-fields.csv` lists these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.", "",
+        "change over time (they stay dated in the events), links that exist only for commits that survived, and values at "
+        "extraction (the title, state, closing and merge times of items outside the log, and the mark on closings that GitHub "
+        "has no event for). The SHAs in its event attributes are pseudonyms, and it numbers events and objects anew in time "
+        "order. It keeps a few such fields: closings without an actor, branch updates made before their pull request was "
+        "opened, the account `ghost` that stands for deleted accounts, and the values at extraction of accounts, teams and "
+        "the items outside the log that identify them. `tables/leaking-fields.csv` "
+        "lists all these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.", "",
         "| | |", "|---|---|",
         f"| Time span | {full['first']} to {full['last']} (UTC) |",
         f"| Observation | GitHub timelines collected {start} to {end[11:] if end[:10] == start[:10] else end} UTC |",
         f"| Extraction | {describe_pystackt(manifest['pystackt'])}, `get_github_log` with {options} |",
-        f"| Export | {describe_pystackt(exported_with)}: each OCEL file is `export_to_ocel2` of the DuckDB file next to it |", "",
+        f"| Export | {describe_pystackt(exported_with)}: each OCEL file is `export_to_ocel2` of the DuckDB file next to it, with its rows then stored in id order |", "",
         "## Files", "", "| File | Contents |", "|---|---|",
         f"| `full/{name}.ocel.sqlite`, `leak-safe/{name}.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: accounts that only authored items outside the log and, in the leak-safe variant, the git identities of commits (`committed_by`). The SQLite and DuckDB files hold them. |",
         f"| `full/{name}.duckdb`, `leak-safe/{name}.duckdb` | The same logs in PyStack't's Stack't tables (DuckDB), from which the OCEL files were exported (see Export above). |",
-        "| `full/promg/` | The full variant as CSV tables with JSON headers, for PromG (event knowledge graphs). |",
         *(["| `leak-safe/split/` | A training and a test log (OCEL 2.0) made from the leak-safe log by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases. `DATA_DICTIONARY.md` explains it. |"] if has_split else []),
-        "| `full/tables/`, `leak-safe/tables/` | Tables keyed to the OCEL ids of their variant (the ids differ between the variants): `object-relations-dated.csv` (when each review request, team request and assignment was added or removed, and when each cross-reference was made), `event-objects-dated.csv` (every event-to-object link with its event's time and type), `work-items.csv` (whether each item is an issue or a pull request, as known when it was opened), `bots.csv` (automated accounts, including some that GitHub types as `User`). |",
+        "| `full/tables/`, `leak-safe/tables/` | Tables keyed to the OCEL ids of their variant (the ids differ between the variants): `object-relations-dated.csv` (when each review request, team request and assignment was added or removed, and when each cross-reference was made), `event-objects-dated.csv` (every event-to-object link with its event's time and type), `bots.csv` (automated accounts, including some that GitHub types as `User`). |",
         "| `tables/leaking-fields.csv` | The fields of the full variant that show something before it was known, and what the leak-safe variant does with them. |",
         "| `DATA_DICTIONARY.md` | What every file, table, column, object and event type, qualifier and relation means, the two variants, and fields to treat with care. |",
-        "| `examples/` | Loading examples with PM4Py and with Python's `sqlite3`, run on both variants before release. |",
+        "| `examples/` | Loading examples with PM4Py and with Python's `sqlite3`, run on both variants by the build, which fails if one fails. |",
         "| `deposit.json` | Metadata for the repository deposit. |",
         "| `SHA256SUMS` | SHA-256 checksums of all files. |", "",
         "## Loading", "", "```", "pip install pm4py",
@@ -865,20 +907,20 @@ def readme(out, name, manifest, full, safe, has_split, exported_with):
     (out / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def deposit(out, manifest, n, exported_with):
+def deposit(out, manifest, items, exported_with):
     repo = manifest["repo"]
     meta = {"title": f"BPI Challenge 2027: object-centric event log of {repo}",
             "version": "release candidate", "resource_type": "dataset",
             "description": f"Object-centric event log (OCEL 2.0 and PyStack't's Stack't format) of all issues and pull requests "
                            f"of the public GitHub repository {repo}, in any state, extracted with PyStack't, for the BPI Challenge "
-                           "2027. Two variants: the full log, and a leak-safe log (with training and test logs) that shows nothing "
-                           "before it was known.",
+                           "2027. Two variants: the full log, and a leak-safe log (with training and test logs) without the "
+                           "fields that show something before it was known, apart from a few that it keeps and lists.",
             "keywords": ["process mining", "object-centric process mining", "OCEL 2.0", "event log", "BPI Challenge", "GitHub",
                          "predictive process monitoring", "data leakage"],
-            "source": f"https://github.com/{repo}", "observation_utc": manifest["finished_utc"], "work_items": n,
+            "source": f"https://github.com/{repo}", "observation_utc": manifest["finished_utc"], **items,
             "extraction": {"tool": "PyStack't", "pystackt": manifest["pystackt"], "options": manifest["options"],
                            "functions": ["get_github_log"]},
-            "export": {"tool": "PyStack't", "pystackt": exported_with, "functions": ["export_to_ocel2", "export_to_promg"]},
+            "export": {"tool": "PyStack't", "pystackt": exported_with, "functions": ["export_to_ocel2"]},
             "related": ["https://lienbosmans.github.io/pystackt/", "https://www.ocel-standard.org/"],
             "license": "to be decided by the organisers (see README, Reuse)",
             "creators": [{"name": f"<family name, given name of organiser {k}>", "affiliation": "<affiliation>",
@@ -895,9 +937,8 @@ def run_examples(out, name, pm_python):
         sqlite = str((out / variant / f"{name}.ocel.sqlite").resolve())
         r = subprocess.run([sys.executable, "-B", str(out / "examples" / "load_sql.py"), sqlite], **captured)
         checks[f"{variant}/load_sql"] = {"exit": r.returncode, "output": r.stdout.strip().splitlines(), "error": r.stderr.strip()[-500:]}
-        if pm_python:
-            r = subprocess.run([pm_python, "-B", str(out / "examples" / "load_pm4py.py"), sqlite], **captured, env=env_without_venv())
-            checks[f"{variant}/load_pm4py"] = {"exit": r.returncode, "output": r.stdout.strip().splitlines(), "error": r.stderr.strip()[-500:]}
+        r = subprocess.run([pm_python, "-B", str(out / "examples" / "load_pm4py.py"), sqlite], **captured, env=env_without_venv())
+        checks[f"{variant}/load_pm4py"] = {"exit": r.returncode, "output": r.stdout.strip().splitlines(), "error": r.stderr.strip()[-500:]}
     return checks
 
 
@@ -925,7 +966,7 @@ def cmd_variants(argv=None):
     a = p.parse_args(argv)
     from record import OPTIONS, pystackt_provenance   # here, not at the top: it loads PyStack't's GitHub extractor
     options = json.loads((a.folder / "manifest.json").read_text(encoding="utf-8"))["options"]
-    if options != OPTIONS:   # the leak-safe variant relies on it: open items present, branch updates only while open
+    if options != OPTIONS:   # the leak-safe variant relies on it: open items present, and branch updates instead of git dates
         raise SystemExit(f"{a.folder} was extracted with {options}, but the release needs an extraction with {OPTIONS}")
     for old in ("full", "leak-safe", "tables"):   # a new build: nothing of an earlier one stays (split/ included)
         shutil.rmtree(a.out / old, ignore_errors=True)
@@ -939,9 +980,10 @@ def cmd_variants(argv=None):
                                                  history_from=full_db if v == "leak-safe" else None)
         report[v]["dated_relation_rows"] = n
         report[v]["dated_relation_rows_of_objects_left_out"] = left_out
-        checks.setdefault("dated_relations_unmatched", {})[v] = unmatched
+        if v == "leak-safe":   # the full variant's rows are its own
+            checks["dated_relations_unmatched"] = unmatched
     checks["all_passed"] = (checks["commits"]["all_passed"] and checks["renumbering"]["all_passed"]
-                            and not any(checks["dated_relations_unmatched"].values()))
+                            and all(e["equal"] for e in checks["export"].values()) and not checks["dated_relations_unmatched"])
     a.summary.parent.mkdir(parents=True, exist_ok=True)
     a.summary.write_text(json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8")
     print(json.dumps(report["checks"], indent=1, default=str))
@@ -950,32 +992,24 @@ def cmd_variants(argv=None):
 
 
 def cmd_package(argv=None):
-    import pystackt
     p = argparse.ArgumentParser(description="Complete the release package around the two variants (run `variants` and `split` first).")
-    p.add_argument("folder", type=Path, help="extraction folder with manifest.json and source.json.gz")
+    p.add_argument("folder", type=Path, help="extraction folder with manifest.json")
     p.add_argument("--name", required=True, help="file name stem of the package")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--variants", type=Path, required=True, help="the summary written by `variants`")
-    p.add_argument("--pm-python", help="Python with PM4Py, for PM4Py's checks and loading example")
+    p.add_argument("--pm-python", required=True, help="Python with PM4Py, for PM4Py's checks and loading example")
     p.add_argument("--check", type=Path, required=True, help="JSON file for the checks")
     a = p.parse_args(argv)
     out, name = a.out, a.name
     full, safe = out / "full", out / "leak-safe"
     report = json.loads(a.variants.read_text(encoding="utf-8"))
     manifest = json.loads((a.folder / "manifest.json").read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory() as tmp:   # the PromG export writes a schema into the DuckDB file: export from a copy
-        copy = Path(tmp) / "copy.duckdb"
-        shutil.copyfile(full / f"{name}.duckdb", copy)
-        shutil.rmtree(full / "promg", ignore_errors=True)
-        (full / "promg").mkdir()   # PyStack't's PromG export expects the parent folder to exist
-        pystackt.export_to_promg(quack_db=str(copy), schema_in="main", schema_out="promg", parent_folder=str(full / "promg"), dataset_name=name)
     tables = out / "tables"
     tables.mkdir(exist_ok=True)
     leaking_fields(tables / "leaking-fields.csv")
     for v in (full, safe):   # keyed to the variant's own ids
         if not (v / "tables" / "object-relations-dated.csv").exists():
             raise SystemExit(f"{v / 'tables' / 'object-relations-dated.csv'} is missing: run `variants` first")
-        n = work_items(v / f"{name}.duckdb", a.folder / "source.json.gz", v / "tables" / "work-items.csv")
         bots(v / f"{name}.duckdb", v / "tables" / "bots.csv")
         dated_event_objects(v / f"{name}.ocel.sqlite", v / "tables" / "event-objects-dated.csv")
     for part in ("train", "test"):
@@ -986,27 +1020,34 @@ def cmd_package(argv=None):
         shutil.copyfile(Path(__file__).with_name("examples") / example, out / "examples" / example)
     undescribed = build_dictionary(full / f"{name}.duckdb", full / f"{name}.ocel.sqlite", out / "DATA_DICTIONARY.md", name, CARE,
                                    split=safe / "split", variants=(safe / f"{name}.duckdb", safe / f"{name}.ocel.sqlite", report))
-    readme(out, name, manifest, counts(full / f"{name}.duckdb", full / f"{name}.ocel.sqlite"), counts(safe / f"{name}.duckdb", safe / f"{name}.ocel.sqlite"),
+    full_counts = counts(full / f"{name}.duckdb", full / f"{name}.ocel.sqlite")
+    readme(out, name, manifest, full_counts, counts(safe / f"{name}.duckdb", safe / f"{name}.ocel.sqlite"),
            (safe / "split" / "split.json").exists(), report["exported_with"])
-    deposit(out, manifest, n, report["exported_with"])
+    items = {f"{t}s": n for t, n in full_counts["objects_by_type"] if t in ITEM_TYPES}
+    deposit(out, manifest, items, report["exported_with"])
     with (out / "SHA256SUMS").open("w", encoding="utf-8", newline="\n") as f:
         for path in sorted(x for x in out.rglob("*") if x.is_file() and x.name != "SHA256SUMS"):
             with path.open("rb") as s:
                 f.write(f"{hashlib.file_digest(s, 'sha256').hexdigest()}  {path.relative_to(out).as_posix()}\n")
     audit_rows = audit(out, name)
     leaks = [r for r in audit_rows if r["result"].startswith("LEAK")]
-    checks = {"leak_audit": audit_rows, "leaks_in_leak_safe_files": len(leaks), "examples": run_examples(out, name, a.pm_python)}
-    if a.pm_python:
-        checks["pm4py"] = pm4py_checks(out, name, a.pm_python)
+    checks = {"leak_audit": audit_rows, "leaks_in_leak_safe_files": len(leaks), "examples": run_examples(out, name, a.pm_python),
+              "pm4py": pm4py_checks(out, name, a.pm_python)}
     failed = [k for k, v in checks["examples"].items() if v["exit"]]
-    pm_failed = [k for k, v in (checks.get("pm4py") or {}).items() if not v.get("passed")]
+    pm_failed = [k for k, v in checks["pm4py"].items() if not v.get("passed")]
     checks["dictionary_undescribed"] = undescribed
-    checks["passed"] = not (leaks or failed or pm_failed or undescribed)
+    # the checks of the earlier steps, which wrote their files before they failed
+    split_json = safe / "split" / "split.json"
+    checks["earlier_steps_failed"] = ((["variants"] if not report["checks"]["all_passed"] else [])
+                                      + (failed_checks(json.loads(split_json.read_text(encoding="utf-8"))["checks"], "split.")
+                                         if split_json.exists() else []))
+    checks["passed"] = not (leaks or failed or pm_failed or undescribed or checks["earlier_steps_failed"])
     a.check.parent.mkdir(parents=True, exist_ok=True)
     a.check.write_text(json.dumps(checks, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"work_items": n, "files": sorted(x.relative_to(out).as_posix() for x in out.iterdir()),
+    print(json.dumps({**items, "files": sorted(x.relative_to(out).as_posix() for x in out.iterdir()),
                       "leaks_in_leak_safe_files": [f"{r['file']}: {r['check']}" for r in leaks], "example_failures": failed,
-                      "pm4py_failures": pm_failed, "dictionary_undescribed": undescribed}, indent=1))
+                      "pm4py_failures": pm_failed, "dictionary_undescribed": undescribed,
+                      "earlier_steps_failed": checks["earlier_steps_failed"]}, indent=1))
     if not checks["passed"]:
         raise SystemExit(f"release checks failed: see {a.check}")
 

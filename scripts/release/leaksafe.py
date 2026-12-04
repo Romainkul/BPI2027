@@ -2,8 +2,9 @@
 
   full       PyStack't's output: the Stack't tables (DuckDB) with one added event attribute, `author_history`, and their
              OCEL 2.0 export. Fields that show something before it was known are kept and listed (LEAKING_FIELDS).
-  leak-safe  the same tables with every known leak removed, and their OCEL 2.0 export. Nothing in it is shown before it
-             was known, so a model or a time-based analysis cannot use the future through it.
+  leak-safe  the same tables with the fields that show something before it was known removed or replaced, and their
+             OCEL 2.0 export, so that a model or a time-based analysis cannot use the future through them. The few such
+             fields that it keeps are in LEAKING_FIELDS too (`kept`, with the reason), and the audit counts them.
 
 `build_variants` (run by `release.py variants`) reads <extraction>/events.duckdb, an extraction of every item in any
 state with branch updates (see extraction/record.OPTIONS), and writes <out>/<variant>/<name>.duckdb and
@@ -23,11 +24,16 @@ The leak-safe tables differ from the full ones as follows (`make_leak_safe`, the
      hold from the moment their source exists.
   4. Links from `pushed` events (qualifier `head`) and `referenced` events (qualifier `commit`) to commit objects are
      removed. Such a link exists only when the commit survived into a final commit list, so its absence reveals a later
-     rewrite. The SHAs stay as attributes (`after_sha`, `commit_id`).
-  5. The attributes of `external_issue` that are values at extraction (`title`, `state`, `closed_at`, `merged_at`) are
-     removed.
-  6. The export copies that PyStack't leaves inside the DuckDB file (schemas `ocel2`, `promg`) are not shipped in
-     either variant.
+     rewrite. For the same reason the SHAs in event attributes (`commit_id`, `before_sha`, `after_sha`) become
+     pseudonyms (`sha-1`, `sha-2`, ..., numbered in the order in which the SHAs first appear, ties in the order of the
+     events and then of SHA_ATTRIBUTES), which no commit object and no GitHub page shows. The same SHA keeps the same pseudonym, so the heads of successive branch
+     updates and the commit a review saw still match.
+  5. Values at extraction are removed: the attributes of `external_issue` (`title`, `state`, `closed_at`, `merged_at`),
+     and `inferred_from` of `closed` events. That attribute marks a closing that GitHub has no event for, added from the
+     item's state at extraction, which can only be the item's last closing, so it would tell that the item is not
+     reopened.
+  6. The export copy that PyStack't leaves inside the DuckDB file (schema `ocel2`) is not shipped in either
+     variant.
   7. Ids follow time. PyStack't numbers every row of every table from one counter while it works through the items one
      by one, so the ids of an item form one block whose size is its whole history, future included, and rows are stored
      in that order. The leak-safe variant numbers all rows anew in one sequence (SEQUENCE). Types, attributes and
@@ -37,12 +43,17 @@ The leak-safe tables differ from the full ones as follows (`make_leak_safe`, the
      from the full variant's: join the two by the objects' own keys (`number`, `sha`, `id`, `url`).
 
 Fix 7 is applied last. Before it, `check_commits` checks fix 2 against the full variant. After it, `fingerprint`
-(independent of ids) checks that the content is unchanged, and `ids_out_of_time_order` that ids follow time. Titles
-(dated by their renames), review states (as submitted) and branch updates (only while the pull request is open) need no
-fix, because PyStack't records them as they were known. The audit checks that they stay so.
+(independent of ids) checks that the content is unchanged, and `ids_out_of_time_order` that ids follow time. Then
+`export_counts` compares each OCEL file with the DuckDB file it was exported from. Titles (dated by their renames),
+review states (as submitted) and branch updates (at GitHub's time) need no fix, because PyStack't records them as they
+were known, and the audit checks that they stay so. Branch updates made before their pull request was opened, and the
+account that GitHub shows for deleted accounts, are kept (LEAKING_FIELDS).
 
-`audit` checks every file of a release folder for these leaks and reports `ok`, `labelled` (a documented leak of the
-full variant) or `LEAK`.
+`audit` checks the OCEL files of a release folder (each variant's log and its training and test logs) for these leaks,
+and the DuckDB files for the export copies, `author_association`, `committed` events and SHAs in the columns that only
+the DuckDB file has (descriptions and qualifier values). The rest of a DuckDB file is what the OCEL file next to it is
+exported from, and `export_counts` compares their counts. Each check reports `ok`, `labelled` (a documented leak of the
+full variant) or `LEAK`, and notes give the counts of what the leak-safe variant keeps.
 
   python -B scripts/release/leaksafe.py audit modeler/release --name modeler [--out <file.json>]
 """
@@ -57,20 +68,23 @@ import shutil
 import sqlite3
 import tempfile
 
-from common import background_resources, event_times
+from common import ITEM_TYPES, background_resources, connect_duckdb, event_times, initial_rows, open_ocel, sql_in, type_tables
 
 background_resources()
-import duckdb
 
 STATIC_RELATIONS = ("created", "committed_by")        # hold from the moment their source exists
 SURVIVING_COMMIT_LINKS = ("head", "commit")            # E2O to a commit object that exists only if the commit survived
 EXTRACTION_TIME_ATTRIBUTES = {"external_issue": ("title", "state", "closed_at", "merged_at")}
+EXTRACTION_TIME_EVENT_ATTRIBUTES = {"closed": ("inferred_from",)}
+SHA_ATTRIBUTES = ("commit_id", "before_sha", "after_sha")   # fix 4: event attributes that hold a SHA
 # author_history: the event types that get a value (with the qualifier of the account whose standing it is), and the
 # actions on someone else's item that make a maintainer
-HISTORY_EVENTS = {"created": "created", "commented": "actor", "reviewed": "actor"}
+HISTORY_EVENTS = {"created": "created", "commented": "actor", "reviewed": "actor", "line-commented": "actor",
+                  "commit-commented": "actor"}
+GHOST_ID = 10137   # GitHub's account `ghost`, which stands for every deleted account
 MAINTAINER_ACTIONS = ("merged", "closed", "reopened", "labeled", "unlabeled", "assigned", "unassigned", "review_requested",
                       "review_request_removed", "milestoned", "demilestoned", "marked_as_duplicate", "locked")
-EXPORT_COPIES = ("ocel2", "promg")
+EXPORT_COPIES = ("ocel2",)
 CONTAINS_TEXT = "commit in the final commit list of the pull request this event merges"
 REMOVED_TYPES = ("committed",)   # fix 2
 ID_TABLES = ("events", "objects", "event_to_object", "object_to_object", "event_attribute_values", "object_attribute_values",
@@ -79,7 +93,7 @@ ID_TABLES = ("events", "objects", "event_to_object", "object_to_object", "event_
 
 # Fields of the full variant that show something before it was known: (where, field, what it reveals, leak-safe variant)
 LEAKING_FIELDS = [
-    ("events created, commented, reviewed", "author_association",
+    ("events created, commented, reviewed, line-commented, commit-commented", "author_association",
      "GitHub's value at extraction: a newcomer whose pull request was merged shows CONTRIBUTOR on that pull request",
      "removed, while author_history stays"),
     ("event type committed", "the event and its time",
@@ -90,9 +104,30 @@ LEAKING_FIELDS = [
     ("object_object", "assignee, requested_reviewer, requested_team, referenced_by",
      "undated in OCEL 2.0: every relation ever made looks as if it held from the start", "removed, dated in the events and tables"),
     ("event_object", "head (pushed), commit (referenced)",
-     "the link exists only when the commit survived into a final commit list", "removed, while the SHAs stay as attributes"),
+     "the link exists only when the commit survived into a final commit list", "removed"),
+    ("event attributes", "commit_id, before_sha, after_sha",
+     "a SHA can be matched with the commit objects, which exist only for commits that survived into a final commit list",
+     "replaced by pseudonyms that keep equal SHAs equal"),
     ("object external_issue", "title, state, closed_at, merged_at", "values at extraction", "removed"),
+    ("event type closed", "inferred_from",
+     "marks a closing that GitHub has no event for, added from the item's state at extraction: always the item's last "
+     "closing, so it tells that the item is not reopened", "removed"),
+    ("event type closed", "no actor link",
+     "a closing added from the item's state at extraction has no actor, as a few of GitHub's own closings, so a closing "
+     "without an actor is final more often than others", "kept, since the item was closed then (the audit gives the counts)"),
+    ("event_object", "timeline_event of pushed events before the opening of their pull request",
+     "branch updates count from the branch's creation, so an update made before the pull request was opened is linked "
+     "to it and shows that a pull request will be opened from the branch",
+     "kept: the pull request's own branch work, known once it is opened (the audit gives the counts)"),
+    ("object user", f"the account ghost (id {GHOST_ID})",
+     "GitHub shows every deleted account as this one account, so the events of an account deleted later link it from "
+     "their time on, which shows the deletion, and their authors' histories are pooled",
+     "kept, since the events happened, but without author_history (the audit gives the counts)"),
     ("object user", "login, type, url", "values at extraction (no outcome information found)", "kept in both variants"),
+    ("object team", "name, slug, privacy, url", "values at extraction (no outcome information found)", "kept in both variants"),
+    ("object external_issue", "repository, number, url",
+     "the item's place at extraction, which is not the one at the reference if the item was moved later",
+     "kept: they identify the object"),
     ("every table", "ids (ocel_id) and the order of rows",
      "extraction order, item by item: an item's ids form one block whose size reflects its whole history",
      "numbered anew in time order (ids differ from the full variant)"),
@@ -142,10 +177,6 @@ SEQUENCE = [
 ]
 
 
-def connect(db, read_only=False):
-    return duckdb.connect(str(db), read_only=read_only, config={"threads": "1"})
-
-
 # ---------------- copies and exports -------------------------------------------------------------------------------
 def compact_copy(src, dst):
     """Copy a DuckDB file without PyStack't's export copies (fix 6), into a new file that holds no deleted rows."""
@@ -154,10 +185,10 @@ def compact_copy(src, dst):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "work.duckdb"
         shutil.copyfile(src, work)
-        with connect(work) as c:
+        with connect_duckdb(work) as c:
             for schema in EXPORT_COPIES:
                 c.execute(f"drop schema if exists {schema} cascade")
-        with duckdb.connect(config={"threads": "1"}) as c:
+        with connect_duckdb() as c:
             c.execute(f"attach '{work.as_posix()}' as w (read_only)")
             c.execute(f"attach '{dst.as_posix()}' as d")
             c.execute("copy from database w to d")
@@ -272,6 +303,18 @@ def drop_object_attribute(c, object_type, name):
     return n
 
 
+def drop_event_attribute(c, event_type, name):
+    """Remove an attribute of an event type with its values. Returns how many values it had (None: no such attribute)."""
+    row = c.execute("""select a.id from main.event_attributes a join main.event_types t on t.id = a.event_type_id
+                       where t.description = ? and a.description = ?""", [event_type, name]).fetchone()
+    if not row:
+        return None
+    n = c.execute("select count(*) from main.event_attribute_values where event_attribute_id = ?", [row[0]]).fetchone()[0]
+    c.execute("delete from main.event_attribute_values where event_attribute_id = ?", [row[0]])
+    c.execute("delete from main.event_attributes where id = ?", [row[0]])
+    return n
+
+
 def remove_orphans(c):
     """Objects that no event and no relation reaches any more."""
     orphans = c.execute("""select o.id, t.description from main.objects o join main.object_types t on t.id = o.object_type_id
@@ -287,13 +330,22 @@ def remove_orphans(c):
 
 
 # ---------------- transformations ----------------------------------------------------------------------------------
+def ghosts(s):
+    """The OCEL ids of the account `ghost` (GHOST_ID) in an open OCEL file."""
+    table = type_tables(s, "object").get("user")
+    if table is None or "id" not in [r[1] for r in s.execute(f"pragma table_info('object_{table}')")]:
+        return set()
+    return {o for (o,) in s.execute(f"select distinct ocel_id from 'object_{table}' where cast(id as integer) = ?", (GHOST_ID,))}
+
+
 def author_history(ocel_sqlite):
     """{ocel event id: author_history} for the HISTORY_EVENTS: the author's standing as of the event, from earlier events
     of the log only: `maintainer` (acted on someone else's item, MAINTAINER_ACTIONS), `contributor` (authored a merged
-    pull request), `returning` (opened an issue or pull request), `first-time`."""
-    s = sqlite3.connect(f"file:{Path(ocel_sqlite).as_posix()}?mode=ro", uri=True)
-    users = {o for (o,) in s.execute("select ocel_id from object where ocel_type = 'user'")}
-    tables = dict(s.execute("select ocel_type, ocel_type_map from event_map_type"))
+    pull request), `returning` (opened an issue or pull request), `first-time`. The account `ghost` (GHOST_ID) gets
+    none, since it stands for every deleted account."""
+    s = open_ocel(ocel_sqlite)
+    users = {o for (o,) in s.execute("select ocel_id from object where ocel_type = 'user'")} - ghosts(s)
+    tables = type_tables(s, "event")
     author, first_open, first_merge, first_maint = {}, {}, {}, {}
     created = {}
     for e, t, o in s.execute("""select c.ocel_id, c.ocel_time, eo.ocel_object_id from event_created c
@@ -319,7 +371,7 @@ def author_history(ocel_sqlite):
             if actor != author.get(item):
                 earliest(first_maint, actor, t)
     values = {}
-    for et, qual in HISTORY_EVENTS.items():
+    for et, qual in ((et, qual) for et, qual in HISTORY_EVENTS.items() if et in tables):
         for e, t, user in s.execute(f"""select x.ocel_id, x.ocel_time, eo.ocel_object_id from 'event_{tables[et]}' x
                 join event_object eo on eo.ocel_event_id = x.ocel_id and eo.ocel_qualifier = ?""", (qual,)):
             if user not in users:
@@ -333,7 +385,7 @@ def author_history(ocel_sqlite):
 
 def add_author_history(db, values):
     """Add `author_history` ({event id: value}, see `author_history`) to the HISTORY_EVENTS of a DuckDB file."""
-    with connect(db) as c:
+    with connect_duckdb(db) as c:
         ids = Ids(c)
         c.execute("begin")
         rows = []
@@ -387,7 +439,7 @@ def commit_facts(c):
         per.setdefault(e, [ts, []])[1].append((o, q, ot))
     contains, committed_by, git_date = set(), set(), {}
     for ts, links in per.values():
-        prs = [o for o, q, ot in links if q == "timeline_event" and ot == "issue"]
+        prs = [o for o, q, ot in links if q == "timeline_event" and ot == "pull_request"]
         commits = [o for o, q, ot in links if q == "timeline_event" and ot == "commit"]
         who = [o for o, q, ot in links if q == "committer"]
         for cm in commits:
@@ -447,15 +499,15 @@ def commits_known_at_merge(c, ids):
 def keep_static_relations(c):
     """Fix 3. Returns the relations removed per qualifier."""
     rows = dict(c.execute(f"""select q.description, count(*) from main.object_to_object o join main.relation_qualifiers q
-        on q.id = o.qualifier_id where q.description not in {STATIC_RELATIONS} group by 1""").fetchall())
+        on q.id = o.qualifier_id where q.description not in {sql_in(STATIC_RELATIONS)} group by 1""").fetchall())
     c.execute(f"""delete from main.object_to_object where qualifier_id in
-        (select id from main.relation_qualifiers where description not in {STATIC_RELATIONS})""")
+        (select id from main.relation_qualifiers where description not in {sql_in(STATIC_RELATIONS)})""")
     return rows
 
 
 def drop_links_to_surviving_commits(c):
     """Fix 4. Returns the links removed per qualifier."""
-    names = "(" + ", ".join(f"'{n}'" for n in SURVIVING_COMMIT_LINKS) + ")"
+    names = sql_in(SURVIVING_COMMIT_LINKS)
     rows = dict(c.execute(f"""select q.description, count(*) from main.event_to_object l join main.relation_qualifiers q
         on q.id = l.qualifier_id join main.objects o on o.id = l.object_id join main.object_types t on t.id = o.object_type_id
         where q.description in {names} and t.description = 'commit' group by 1""").fetchall())
@@ -464,12 +516,37 @@ def drop_links_to_surviving_commits(c):
     return rows
 
 
+def pseudonymise_shas(c):
+    """Fix 4, the SHAs in event attributes, numbered in the order of their first value: by the event's time, then
+    its id (the extraction order), then the attribute's place in SHA_ATTRIBUTES, and not by anything of the SHA itself.
+    Returns the values and the distinct SHAs replaced."""
+    names, place = sql_in(SHA_ATTRIBUTES), f"list_position({list(SHA_ATTRIBUTES)}, d.description)"
+    c.execute(f"""create temp table sha_names as select sha, 'sha-' || row_number() over (order by t, e, a) as name
+        from (select v.attribute_value as sha, e.timestamp as t, e.id as e, {place} as a,
+                     row_number() over (partition by v.attribute_value order by e.timestamp, e.id, {place}) as k
+              from main.event_attribute_values v join main.event_attributes d on d.id = v.event_attribute_id
+              join main.events e on e.id = v.event_id where d.description in {names} and v.attribute_value is not null)
+        where k = 1""")
+    shas = c.execute("select count(*) from sha_names").fetchone()[0]
+    values = c.execute(f"""select count(*) from main.event_attribute_values where attribute_value is not null and
+        event_attribute_id in (select id from main.event_attributes where description in {names})""").fetchone()[0]
+    c.execute(f"""update main.event_attribute_values set attribute_value = (select n.name from sha_names n where n.sha = attribute_value)
+        where attribute_value is not null and event_attribute_id in (select id from main.event_attributes where description in {names})""")
+    c.execute("drop table sha_names")
+    return {"values": values, "shas": shas}
+
+
 def drop_extraction_time_attributes(c):
     """Fix 5. Returns the values removed per attribute."""
     removed = {}
     for typ, names in EXTRACTION_TIME_ATTRIBUTES.items():
         for name in names:
             n = drop_object_attribute(c, typ, name)
+            if n is not None:
+                removed[f"{typ}.{name}"] = n
+    for typ, names in EXTRACTION_TIME_EVENT_ATTRIBUTES.items():
+        for name in names:
+            n = drop_event_attribute(c, typ, name)
             if n is not None:
                 removed[f"{typ}.{name}"] = n
     return removed
@@ -560,16 +637,38 @@ def ids_out_of_time_order(c):
     return {"events": events, "objects": objects}
 
 
+def export_counts(db, ocel_sqlite):
+    """The rows of a DuckDB file against those of the OCEL file exported from it: {what: (DuckDB, OCEL)} for events,
+    objects, event-to-object and object-to-object triples (OCEL 2.0 holds each once) and event attribute values."""
+    with connect_duckdb(db, read_only=True) as c:
+        one = lambda sql: c.execute(sql).fetchone()[0]
+        d = {"events": one("select count(*) from main.events"), "objects": one("select count(*) from main.objects"),
+             "event_object": one("select count(*) from (select distinct event_id, object_id, qualifier_id from main.event_to_object)"),
+             "object_object": one("""select count(*) from (select distinct source_object_id, target_object_id, qualifier_id
+                                     from main.object_to_object)"""),
+             "event_attribute_values": one("select count(attribute_value) from main.event_attribute_values")}
+    s = open_ocel(ocel_sqlite)
+    one = lambda sql: s.execute(sql).fetchone()[0]
+    attributes = lambda t: [r[1] for r in s.execute(f"pragma table_info('{t}')") if not r[1].startswith("ocel_")]
+    o = {"events": one("select count(*) from event"), "objects": one("select count(*) from object"),
+         "event_object": one("select count(*) from event_object"), "object_object": one("select count(*) from object_object"),
+         "event_attribute_values": sum(one(f"""select count("{a}") from 'event_{m}'""")
+                                       for m in type_tables(s, "event").values() for a in attributes(f"event_{m}"))}
+    s.close()
+    return {k: (d[k], o[k]) for k in d}
+
+
 # ---------------- the two variants ---------------------------------------------------------------------------------
 def make_leak_safe(db):
     """Apply fixes 1-5 to a DuckDB file in place. Returns what each fix changed."""
-    with connect(db) as c:
+    with connect_duckdb(db) as c:
         ids = Ids(c)
         c.execute("begin")
         report = {"author_association_values_removed": drop_author_association(c),                # 1
                   "commits": commits_known_at_merge(c, ids),                                        # 2
                   "relations_removed": keep_static_relations(c),                                    # 3
-                  "links_to_surviving_commits_removed": drop_links_to_surviving_commits(c),                                 # 4
+                  "links_to_surviving_commits_removed": drop_links_to_surviving_commits(c),         # 4
+                  "shas_in_event_attributes_replaced": pseudonymise_shas(c),                        # 4
                   "extraction_time_attributes_removed": drop_extraction_time_attributes(c)}         # 5
         report["orphan_objects_removed"] = remove_orphans(c)
         c.execute("commit")
@@ -578,9 +677,9 @@ def make_leak_safe(db):
 
 def build_variants(folder, out, name):
     """<out>/full and <out>/leak-safe, each with <name>.duckdb and <name>.ocel.sqlite, from an extraction folder.
-    Returns what each variant changed, and `checks`: the commit invariants (compared before the leak-safe ids change)
-    and the renumbering (same content, ids in time order)."""
-    report = {"checks": {}}
+    Returns what each variant changed, and `checks`: the commit invariants (compared before the leak-safe ids change),
+    the renumbering (same content, ids in time order) and the export of each variant (`export_counts`)."""
+    report = {"checks": {"export": {}}}
     history = author_history(Path(folder) / "ocel.sqlite")
     with tempfile.TemporaryDirectory() as tmp:
         works = {}
@@ -592,7 +691,7 @@ def build_variants(folder, out, name):
             if variant == "leak-safe":
                 r.update(make_leak_safe(work))
                 report["checks"]["commits"] = check_commits(works["full"], work)
-                with connect(work) as c:
+                with connect_duckdb(work) as c:
                     before = fingerprint(c)
                     c.execute("begin")
                     r["ids_renumbered"] = renumber_in_time_order(c)
@@ -602,6 +701,8 @@ def build_variants(folder, out, name):
                                                    "fingerprint": {k: v[0] for k, v in after.items()}}
             compact_copy(work, target / f"{name}.duckdb")
             export_ocel(target / f"{name}.duckdb", target / f"{name}.ocel.sqlite")
+            counts = export_counts(target / f"{name}.duckdb", target / f"{name}.ocel.sqlite")
+            report["checks"]["export"][variant] = {"counts": counts, "equal": all(a == b for a, b in counts.values())}
             report[variant] = r
     rn = report["checks"]["renumbering"]
     rn["all_passed"] = rn["content_unchanged"] and not any(rn["out_of_time_order"].values())
@@ -611,7 +712,7 @@ def build_variants(folder, out, name):
 # ---------------- checks -------------------------------------------------------------------------------------------
 def check_commits(full_db, safe_db):
     """Invariants of fix 2, comparing the two DuckDB files."""
-    with connect(full_db, read_only=True) as a, connect(safe_db, read_only=True) as b:
+    with connect_duckdb(full_db, read_only=True) as a, connect_duckdb(safe_db, read_only=True) as b:
         f = commit_facts(a)
         close = merges(a)
         per_type = lambda c: dict(c.execute("""select t.description, count(*) from main.events e
@@ -646,27 +747,48 @@ def check_commits(full_db, safe_db):
     return res
 
 
+def state_changes(s, emap, types=("closed", "reopened")):
+    """On an open OCEL file: {item: [(time, event id, event type)]} of its events of `types`, in time order, ties in id
+    order (within an item, the order of GitHub's timeline)."""
+    present = [t for t in types if t in emap]
+    per = {}
+    if not present:
+        return per
+    for o, e, typ, ts in s.execute(f"""select eo.ocel_object_id, e.ocel_id, e.ocel_type, t.ocel_time from event e
+            join event_object eo on eo.ocel_event_id = e.ocel_id and eo.ocel_qualifier = 'timeline_event'
+            join ({event_times(emap[t] for t in present)}) t on t.ocel_id = e.ocel_id
+            order by eo.ocel_object_id, t.ocel_time, cast(e.ocel_id as integer)"""):
+        per.setdefault(o, []).append((ts, e, typ))
+    return per
+
+
+def finality(per):
+    """{closing event id: True when no reopening of its item follows it}, from the lists of `state_changes`."""
+    final = {}
+    for changes in per.values():
+        reopened = False
+        for _, e, typ in reversed(changes):
+            if typ == "reopened":
+                reopened = True
+            elif typ == "closed":
+                final[e] = not reopened
+    return final
+
+
 def closings_by_finality(s, emap):
     """On an open OCEL file: the qualifiers found on closings of one kind only (final, or followed by a reopening) with
     their shares, and the number of `pushed` events made while their item was closed. A link that only final closings
     carry, or only the others, tells a model at the closing whether the item will be reopened."""
     if "closed" not in emap:
         return [], 0
-    rows = s.execute(f"""select eo.ocel_object_id, e.ocel_id, e.ocel_type, t.ocel_time from event e
-        join event_object eo on eo.ocel_event_id = e.ocel_id and eo.ocel_qualifier = 'timeline_event'
-        join ({event_times(emap.values())}) t on t.ocel_id = e.ocel_id where e.ocel_type in ('closed', 'reopened', 'pushed')
-        order by eo.ocel_object_id, t.ocel_time, e.ocel_id""").fetchall()
-    per = {}
-    for o, e, typ, ts in rows:
-        per.setdefault(o, []).append((ts, typ, e))
-    kind, pushes = {}, 0
-    for evs in per.values():
-        closings = [(ts, e) for ts, typ, e in evs if typ == "closed"]
-        reopenings = [ts for ts, typ, _ in evs if typ == "reopened"]
-        for ts, e in closings:
-            kind[e] = "followed by a reopening" if any(r >= ts for r in reopenings) else "final"
-        periods = [(ts, min((r for r in reopenings if r >= ts), default=None)) for ts, _ in closings]
-        pushes += sum(1 for ts, typ, _ in evs if typ == "pushed" and any(ts > a and (b is None or ts < b) for a, b in periods))
+    per = state_changes(s, emap, ("closed", "reopened", "pushed"))
+    kind = {e: "final" if f else "followed by a reopening" for e, f in finality(per).items()}
+    pushes = 0
+    for changes in per.values():
+        # from each closing to the next reopening (none: to the end)
+        periods = [(ts, next((t for t, _, x in changes[i + 1:] if x == "reopened"), None))
+                   for i, (ts, _, typ) in enumerate(changes) if typ == "closed"]
+        pushes += sum(1 for ts, _, typ in changes if typ == "pushed" and any(ts > a and (b is None or ts < b) for a, b in periods))
     n = Counter(kind.values())
     has = Counter()
     for e, q in s.execute("""select eo.ocel_event_id, eo.ocel_qualifier from event_object eo join event e on e.ocel_id = eo.ocel_event_id
@@ -686,63 +808,74 @@ def closings_by_finality(s, emap):
 
 def order_out_of_time(s, emap, omap):
     """Rows of an open OCEL file that come after a later row. Events are checked by `ocel_id` and by their stored order
-    in `event`, in each `event_<type>` table and in `event_object`. Objects other than commits are checked by `ocel_id`
-    and by their stored order in each `object_<type>` table, against the time of their initial row (a commit of a
-    training or test log is timed at its first link in that log, later than its id says)."""
+    in `event`, in each `event_<type>` table and in `event_object`. Objects are checked by `ocel_id` and by their stored
+    order in each `object_<type>` table, against the time of their initial row."""
     s.execute("drop table if exists temp.et")
     s.execute(f"create temp table et as {event_times(emap.values())}")
     s.execute("create index temp.et_id on et(ocel_id)")
     late = lambda sql: s.execute(f"""select count(*) from (select t, max(t) over (order by k rows between unbounded preceding
                                      and 1 preceding) as before from ({sql})) where t < before""").fetchone()[0]
-    first = " union all ".join(f"select ocel_id, ocel_time from 'object_{m}' where ocel_changed_field is null"
-                               for t, m in omap.items() if t != "commit")
     return {"events by id": late("select cast(ocel_id as integer) as k, ocel_time as t from et"),
             "events by stored order": late("select e.rowid as k, et.ocel_time as t from event e join et on et.ocel_id = e.ocel_id"),
             "event tables by stored order": sum(late(f"select rowid as k, ocel_time as t from 'event_{m}'") for m in emap.values()),
             "event_object by stored order": late("""select eo.rowid as k, et.ocel_time as t from event_object eo
                                                     join et on et.ocel_id = eo.ocel_event_id"""),
-            "objects by id": late(f"select cast(ocel_id as integer) as k, ocel_time as t from ({first})") if first else 0,
+            "objects by id": late(f"select cast(ocel_id as integer) as k, ocel_time as t from ({initial_rows(omap.values())})"),
             "object tables by stored order": sum(late(f"""select rowid as k, ocel_time as t from 'object_{m}'
-                                                          where ocel_changed_field is null""") for t, m in omap.items() if t != "commit")}
+                                                          where ocel_changed_field is null""") for m in omap.values())}
 
 
 def early_commits(s):
     """{commit ocel_id: time of its first link} for the commits of an open OCEL file whose initial row is earlier."""
-    emap = dict(s.execute("select ocel_type, ocel_type_map from event_map_type"))
-    omap = dict(s.execute("select ocel_type, ocel_type_map from object_map_type"))
+    emap, omap = type_tables(s, "event"), type_tables(s, "object")
     if "commit" not in omap:
         return {}
     return dict(s.execute(f"""with t as ({event_times(emap.values())}),
         first as (select eo.ocel_object_id as o, min(t.ocel_time) as t from event_object eo join t on t.ocel_id = eo.ocel_event_id group by 1)
-        select c.ocel_id, f.t from 'object_{omap['commit']}' c join first f on f.o = c.ocel_id
-        where c.ocel_changed_field is null and c.ocel_time < f.t"""))
+        select c.ocel_id, f.t from ({initial_rows([omap['commit']])}) c join first f on f.o = c.ocel_id where c.ocel_time < f.t"""))
+
+
+def before_opening(s, emap, omap):
+    """On an open OCEL file: {event type: events linked to their item (`timeline_event`) before the item's opening}."""
+    items = [omap[t] for t in ITEM_TYPES if t in omap]
+    if not items:
+        return {}
+    return dict(s.execute(f"""select e.ocel_type, count(*) from event e join ({event_times(emap.values())}) t on t.ocel_id = e.ocel_id
+        join event_object eo on eo.ocel_event_id = e.ocel_id and eo.ocel_qualifier = 'timeline_event'
+        join ({initial_rows(items)}) o on o.ocel_id = eo.ocel_object_id where t.ocel_time < o.ocel_time group by 1 order by 2 desc"""))
 
 
 def audit_ocel(path):
     """Leaks found in one OCEL file: {check: finding}, an empty finding meaning none."""
-    s = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
-    emap = dict(s.execute("select ocel_type, ocel_type_map from event_map_type"))
-    omap = dict(s.execute("select ocel_type, ocel_type_map from object_map_type"))
+    s = open_ocel(path)
+    emap, omap = type_tables(s, "event"), type_tables(s, "object")
     cols = lambda t: [r[1] for r in s.execute(f"pragma table_info('{t}')")]
     found = {}
     found["author_association"] = ", ".join(f"event_{m}" for m in emap.values() if "author_association" in cols(f"event_{m}"))
     committed = s.execute(f"select count(*) from 'event_{emap['committed']}'").fetchone()[0] if "committed" in emap else None
     found["committed events (git dates)"] = f"{committed:,} events" if committed is not None else ""
-    o2o = dict(s.execute(f"select ocel_qualifier, count(*) from object_object where ocel_qualifier not in {STATIC_RELATIONS} group by 1"))
+    o2o = dict(s.execute(f"select ocel_qualifier, count(*) from object_object where ocel_qualifier not in {sql_in(STATIC_RELATIONS)} group by 1"))
     found["undated object-to-object relations that change over time"] = ", ".join(f"{k} {v:,}" for k, v in sorted(o2o.items()))
     links = dict(s.execute(f"""select eo.ocel_qualifier, count(*) from event_object eo join object o on o.ocel_id = eo.ocel_object_id
-        where o.ocel_type = 'commit' and eo.ocel_qualifier in ('{SURVIVING_COMMIT_LINKS[0]}', '{SURVIVING_COMMIT_LINKS[1]}') group by 1"""))
+        where o.ocel_type = 'commit' and eo.ocel_qualifier in {sql_in(SURVIVING_COMMIT_LINKS)} group by 1"""))
     found["links to commits that exist only if the commit survived"] = ", ".join(f"{k} {v:,}" for k, v in sorted(links.items()))
-    if "issue" in omap and "title" in cols(f"object_{omap['issue']}"):
+    items = [omap[t] for t in ITEM_TYPES if t in omap and "title" in cols(f"object_{omap[t]}")]
+    if items:
         renamed = s.execute(f"select count(*) from 'event_{emap['renamed']}'").fetchone()[0] if "renamed" in emap else 0
-        changes = s.execute(f"select count(*) from 'object_{omap['issue']}' where ocel_changed_field = 'title'").fetchone()[0]
+        changes = sum(s.execute(f"select count(*) from 'object_{m}' where ocel_changed_field = 'title'").fetchone()[0] for m in items)
         both = (s.execute(f"select count(*) from 'event_{emap['renamed']}' where title_from is not null and title_to is not null").fetchone()[0]
                 if renamed and {"title_from", "title_to"} <= set(cols(f"event_{emap['renamed']}")) else 0)
         found["titles without their history"] = ("" if renamed == both else
-            f"object_{omap['issue']}.title ({renamed - both:,} of {renamed:,} renames without both titles, {changes:,} dated changes)")
+            f"titles ({renamed - both:,} of {renamed:,} renames without both titles, {changes:,} dated changes)")
     else:
         found["titles without their history"] = ""
     fut = [f"{t}.{a}" for t, names in EXTRACTION_TIME_ATTRIBUTES.items() if t in omap for a in names if a in cols(f"object_{omap[t]}")]
+    marked = {t: s.execute(f"select count({a}) from 'event_{emap[t]}'").fetchone()[0] for t, names in EXTRACTION_TIME_EVENT_ATTRIBUTES.items()
+              if t in emap for a in names if a in cols(f"event_{emap[t]}")}
+    found["closings added from the state at extraction (always the last)"] = ", ".join(f"{t} {n:,}" for t, n in marked.items() if n)
+    shas = sum(s.execute(f"""select count(*) from 'event_{m}' where length("{a}") = 40 and "{a}" not glob '*[^0-9a-f]*'""").fetchone()[0]
+               for m in emap.values() for a in SHA_ATTRIBUTES if a in cols(f"event_{m}"))
+    found["SHAs in event attributes (whether one is among the commit objects tells if it survived)"] = f"{shas:,} values" if shas else ""
     found["values at extraction of items in other repositories"] = ", ".join(fut)
     early = len(early_commits(s))
     found["commits timed before any event links them"] = f"{early:,} commits" if early else ""
@@ -750,6 +883,8 @@ def audit_ocel(path):
     if "reviewed" in emap and "review_state" in cols(f"event_{emap['reviewed']}"):
         d = s.execute(f"select count(*) from 'event_{emap['reviewed']}' where review_state = 'dismissed'").fetchone()[0]
         found["review states at extraction (dismissed)"] = f"{d:,} events" if d else ""
+    early = {t: n for t, n in before_opening(s, emap, omap).items() if t != "pushed"}
+    found["events before the opening of their item, other than branch updates"] = ", ".join(f"{t} {n:,}" for t, n in early.items())
     final, pushes = closings_by_finality(s, emap)
     found["closings whose links tell whether the item will be reopened"] = ", ".join(final)
     found["pushed events while the item was closed"] = f"{pushes:,} events" if pushes else ""
@@ -757,9 +892,37 @@ def audit_ocel(path):
     return found
 
 
+def actorless_closings(path):
+    """The closings without an `actor` link, and how many of them and of all closings are final (`finality`). A closing
+    added from the item's state at extraction is one of them and always final."""
+    s = open_ocel(path)
+    final = finality(state_changes(s, type_tables(s, "event")))
+    with_actor = {e for (e,) in s.execute("""select eo.ocel_event_id from event_object eo join event e on e.ocel_id = eo.ocel_event_id
+                                             where e.ocel_type = 'closed' and eo.ocel_qualifier = 'actor'""")}
+    s.close()
+    without = [e for e in final if e not in with_actor]
+    return {"closings": len(final), "final": sum(final.values()), "without_actor": len(without),
+            "without_actor_final": sum(final[e] for e in without)}
+
+
+def kept_counts(path):
+    """What an OCEL file holds of the fields that LEAKING_FIELDS marks `kept`, apart from the closings without an actor
+    (`actorless_closings`): the branch updates made before their pull request was opened, and the links to the account
+    `ghost`, by qualifier."""
+    s = open_ocel(path)
+    early = before_opening(s, type_tables(s, "event"), type_tables(s, "object")).get("pushed", 0)
+    g = sorted(ghosts(s))
+    ghost = dict(s.execute(f"""select ocel_qualifier, count(*) from event_object where ocel_object_id in ({", ".join("?" * len(g))})
+                              group by 1 order by 2 desc""", g)) if g else {}
+    s.close()
+    return {"pushed_before_the_opening": early, "ghost_links": ghost}
+
+
 def audit(folder, name):
-    """Every known leak in a release folder. Returns rows {variant, file, check, result}, with the result `ok`, or for
-    a found leak `labelled` in the full variant (expected and documented) and `LEAK` anywhere else."""
+    """The known leaks in a release folder: every check of `audit_ocel` on each OCEL file, and the export copies,
+    `author_association` and `committed` events in each DuckDB file (see the module's docstring). Returns rows {variant,
+    file, check, result}, with the result `ok`, or for a found leak `labelled` in the full variant (expected and
+    documented) and `LEAK` anywhere else, and notes on the closings without an actor and on `cases.csv`."""
     folder = Path(folder)
     rows = []
 
@@ -776,23 +939,33 @@ def audit(folder, name):
                     add(variant, path.relative_to(folder).as_posix(), check, finding)
         db = base / f"{name}.duckdb"
         if db.exists():
-            with connect(db, read_only=True) as c:
+            with connect_duckdb(db, read_only=True) as c:
                 one = lambda sql: c.execute(sql).fetchone()[0]
                 aa = one("""select count(*) from main.event_attribute_values v join main.event_attributes a on a.id = v.event_attribute_id
                             where a.description = 'author_association'""")
                 add(variant, db.relative_to(folder).as_posix(), "author_association", f"{aa:,} values" if aa else "")
                 cm = one("select count(*) from main.events e join main.event_types t on t.id = e.event_type_id where t.description = 'committed'")
                 add(variant, db.relative_to(folder).as_posix(), "committed events (git dates)", f"{cm:,} events" if cm else "")
+                sha = one("""select (select count(*) from main.events where regexp_matches(description, '[0-9a-f]{40}'))
+                                + (select count(*) from main.event_to_object where regexp_matches(qualifier_value, '[0-9a-f]{40}'))
+                                + (select count(*) from main.object_to_object where regexp_matches(qualifier_value, '[0-9a-f]{40}'))""")
+                add(variant, db.relative_to(folder).as_posix(), "SHAs in the columns that only the DuckDB file has", f"{sha:,} values" if sha else "")
                 sch = [r[0] for r in c.execute("select schema_name from information_schema.schemata").fetchall() if r[0] in EXPORT_COPIES]
                 rows.append({"variant": variant, "file": db.relative_to(folder).as_posix(), "check": "export copies inside the file",
                              "result": "ok" if not sch else "LEAK: " + ", ".join(sch)})
-        promg = base / "promg" / name / "data" / "event_log.csv"
-        if promg.exists():
-            with promg.open(encoding="utf-8") as fh:
-                header = fh.readline()
-                committed = sum(1 for line in fh if ",committed," in line)
-            add(variant, promg.relative_to(folder).as_posix(), "author_association", "column present" if "author_association" in header else "")
-            add(variant, promg.relative_to(folder).as_posix(), "committed events (git dates)", f"{committed:,} rows" if committed else "")
+        if variant == "leak-safe" and (base / f"{name}.ocel.sqlite").exists():
+            n = actorless_closings(base / f"{name}.ocel.sqlite")
+            rows.append({"variant": variant, "file": f"{variant}/{name}.ocel.sqlite", "check": "closings without an actor",
+                         "result": f"note: {n['without_actor']:,} closings without an actor, {n['without_actor_final']:,} of them final, "
+                                   f"against {n['final']:,} of all {n['closings']:,} closings. The closings added from the item's "
+                                   "state at extraction are among them and always final"})
+            k = kept_counts(base / f"{name}.ocel.sqlite")
+            rows.append({"variant": variant, "file": f"{variant}/{name}.ocel.sqlite", "check": "branch updates before the opening of their pull request",
+                         "result": f"note: {k['pushed_before_the_opening']:,} `pushed` events, kept (branch updates count from the branch's creation)"})
+            rows.append({"variant": variant, "file": f"{variant}/{name}.ocel.sqlite", "check": f"links to the account ghost (id {GHOST_ID})",
+                         "result": "note: " + (", ".join(f"{t} {n:,}" for t, n in k["ghost_links"].items())
+                                               + ", kept without author_history (the account stands for every deleted account)"
+                                               if k["ghost_links"] else "none")})
         cases = base / "split" / "cases.csv"
         if cases.exists():
             rows.append({"variant": variant, "file": cases.relative_to(folder).as_posix(), "check": "outcomes of the test cases in the package",

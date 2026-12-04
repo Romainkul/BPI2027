@@ -2,10 +2,13 @@
 
 `capture` runs PyStack't's get_github_log and records, of every GitHub response that PyStack't reads, the fields its
 mapping uses, in source.json.gz: each item's header (number, kind, state, opening, closing and merge times) and issue
-fields, the mapped fields of its timeline events, the account profiles, the head branches of the pull requests and the
-repository activity list. Committer e-mail addresses are replaced by keys, since the mapping uses them only to tell
-committers apart. Items that the extraction skipped after an error are listed. The integrity check compares every item's
-events with this record, and the release reads each item's kind and GitHub's times from it.
+fields, the mapped fields of its timeline events (those that PyStack't added past GitHub's limit of 310 listed issue
+events are marked `completed_from`, and a closing that GitHub has no event for is marked `inferred_from`), the account
+profiles, the head branches of the pull requests and the repository activity list. Committer e-mail addresses are
+replaced by keys, since the mapping uses them only to tell committers apart, and e-mail addresses in commit messages
+and git names are removed before PyStack't maps them, so that neither the record nor the log holds one. Items that the
+extraction skipped after an error are listed. The integrity check (release/validate.py) compares every item's events
+and object type with this record, and logdata.py reads the item headers from it.
 """
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -14,6 +17,7 @@ import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
+import re
 import subprocess
 from unittest.mock import patch
 
@@ -39,10 +43,27 @@ def item_header(data):
                 kind="pr" if data.get("pull_request") else "issue", merged_at=(data.get("pull_request") or {}).get("merged_at"))
 
 
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+REDACTED = "[e-mail address removed]"
+
+
+def redact(raw):
+    """Removes e-mail addresses from a commit's message and its committer's and author's names (some git names are
+    addresses), in place. The committer's address itself is replaced by a key in the record (see `event_fields`)."""
+    if raw.get("event") != "committed":
+        return
+    if raw.get("message"):
+        raw["message"] = EMAIL.sub(REDACTED, raw["message"])
+    for person in (raw.get("committer"), raw.get("author")):
+        if person and person.get("name"):
+            person["name"] = EMAIL.sub(REDACTED, person["name"])
+
+
 def event_fields(raw, aliases):
     """The fields of a timeline event that PyStack't's mapping reads, in GitHub's shape."""
     kind = raw.get("event")
-    fields = pick(raw, ("event", "created_at", "author_association", "commit_id", "state_reason"))
+    fields = pick(raw, ("event", "created_at", "author_association", "commit_id", "state_reason", "completed_from",
+                        "inferred_from"))
     if kind == "committed":
         fields.update(pick(raw, ("sha", "message", "html_url")))
         committer = pick(raw.get("committer") or {}, ("date", "name", "email"))
@@ -88,8 +109,8 @@ def capture(db, snapshot, repo, limit):
     data = {"repository": repo, "limit": limit, "started_utc": datetime.now(timezone.utc).isoformat(), "items": [], "profiles": {}}
     by_number, aliases = {}, {}
 
-    def issues(repo_object, maximum, only_closed):
-        pages, estimate = get_issues(repo_object, maximum, only_closed)
+    def issues(repo_object, maximum, only_closed, skipped):
+        pages, estimate = get_issues(repo_object, maximum, only_closed, skipped)
         data["estimate"] = estimate
 
         def stream():
@@ -97,6 +118,8 @@ def capture(db, snapshot, repo, limit):
                 raw = listing_payload(issue)   # the listing payload: raw_data would request every issue again
                 fields = pick(raw, ("number", "title", "timeline_url", "created_at", "author_association"))
                 fields["user"] = pick(raw["user"], PROFILE)
+                if raw.get("pull_request"):
+                    fields["pull_request"] = pick(raw["pull_request"], ("merged_at",))   # makes the item a pull_request object
                 by_number[raw["number"]] = item = dict(header=item_header(raw), issue=fields, timeline=[])
                 data["items"].append(item)
                 yield issue
@@ -106,6 +129,7 @@ def capture(db, snapshot, repo, limit):
     def timeline(issue):
         item = by_number[issue.number]
         for event in get_events(issue):
+            redact(event.raw_data)   # before PyStack't maps the event
             item["timeline"].append(event_fields(event.raw_data, aliases))
             yield event
         item["timeline_complete"] = True

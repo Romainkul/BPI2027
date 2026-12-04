@@ -2,11 +2,12 @@
 __pycache__/
 *.py[cod]
 runs/
-# internal: the report and its notes for the organizers, the draft PyStack't pull request, the report's analyses,
+# internal: the reports of both logs for the organisers, the draft PyStack't pull request, the reports' analyses,
 # and the check results of each log's build
 /REPORT.md
+/REPORT_KUBERNETES.md
 /PYSTACKT_PR.md
-modeler/report/
+/*/report/
 /*/results/
 # local only: earlier studies and retired scripts, and a plain clone of the Modeler
 _archive/

@@ -4,9 +4,9 @@ and never writes the token to disk.
   python -B scripts/extraction/extract.py camunda/camunda-modeler --out modeler/data [--limit 300]
 
 Writes into a new folder: events.duckdb (Stack't tables), ocel.sqlite (OCEL 2.0 export), source.json.gz (the recorded
-GitHub payloads, see record.py) and manifest.json (the run, the PyStack't code and
-PyStack't's summary of skipped items and branch updates). Every issue and pull request is extracted, in any state,
-with the branch updates of the repository activity list.
+GitHub payloads, see record.py) and manifest.json (the run, the PyStack't code and PyStack't's summary of skipped items,
+branch updates, timelines completed past GitHub's limit of 310 listed issue events and commits past its limit of 250).
+Every issue and pull request is extracted, in any state, with the branch updates of the repository activity list.
 """
 import sys as _sys
 from pathlib import Path as _Path

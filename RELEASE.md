@@ -53,7 +53,7 @@ The evidence is from the Camunda Modeler log.
 | 6 | export copies inside the DuckDB file | PyStack't leaves its OCEL and PromG export schemas in the file | none needed | not shipped in either variant |
 | 7 | ids and the stored order of rows | PyStack't numbers every row from one counter while it works through the items one by one, so the ids of an item form one block whose size is its whole history | rank correlation 0.982 between the gap to the next item's first event id and the item's number of events | every row numbered anew in time order, and every table of the DuckDB and the OCEL file stored in id order |
 
-PyStack't records three other values as they were known, so they need no fix. Titles are dated by their renames, review states are those at submission (GitHub shows a review dismissed later as `dismissed`, and the later `review_dismissed` event carries the earlier state), and branch updates are assigned to a pull request only while it is open. The leak audit (§5) checks that each stays so.
+PyStack't records three other values as they were known, so they need no fix. Titles are dated by their renames, review states are those at submission (GitHub shows a review dismissed later as `dismissed`, and the later `review_dismissed` event carries the earlier state), and branch updates made after a pull request closed are not assigned to it. The leak audit (§5) checks that each stays so.
 
 Two kinds of values are kept on purpose, in both variants:
 

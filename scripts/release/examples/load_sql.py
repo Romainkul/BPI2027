@@ -3,7 +3,7 @@
     python load_sql.py modeler.ocel.sqlite
 
 Prints the most frequent event types, then the dated history of review requests for the pull request that has
-the most of them. OCEL 2.0 stores object-to-object relations without time; the history is rebuilt from the
+the most of them. OCEL 2.0 stores object-to-object relations without time, so the history is recovered from the
 `review_requested` and `review_request_removed` events and their links to the pull request (qualifier
 `timeline_event`) and to the person asked (qualifier `requested_reviewer`). Assignments work the same way with
 `assigned`, `unassigned` and the qualifier `assignee`.
@@ -25,7 +25,7 @@ history = f"""
     join ({times}) t on t.ocel_id = e.ocel_id"""
 
 pr = db.execute(f"select pr from ({history}) group by pr order by count(*) desc, pr limit 1").fetchone()[0]
-number = db.execute("select number from object_issue where ocel_id = ? and ocel_changed_field is null", (pr,)).fetchone()[0]
+number = db.execute("select number from object_pull_request where ocel_id = ? and ocel_changed_field is null", (pr,)).fetchone()[0]
 print(f"review-request history of PR #{number} (OCEL object {pr}):")
 for person, action, at in db.execute(f"select person, action, at from ({history}) where pr = ? order by at", (pr,)).fetchall()[:8]:
     login = db.execute("select login from object_user where ocel_id = ? and ocel_changed_field is null", (person,)).fetchone()

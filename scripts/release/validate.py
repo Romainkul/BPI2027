@@ -6,7 +6,7 @@ a JSON report to --out, and `all` writes a folder of them. `integrity` and `hist
              recorded payloads, item by item: every timeline event that PyStack't maps, at its time (`pushed` events
              come from the repository activity list, not from the timeline).
   history    Does the OCEL 2.0 file still tell who was assigned or asked to review when? OCEL 2.0 has no dated
-             object-to-object relations, so the export keeps each (issue, person, qualifier) once, while the DuckDB file
+             object-to-object relations, so the export keeps each (item, person, qualifier) once, while the DuckDB file
              keeps the dated history in `object_to_object` (an addition, or a removal with qualifier_value NULL). The
              check recovers that history from the OCEL file's events and their links (`created`, `review_requested`,
              `review_request_removed`, `assigned`, `unassigned`, and `cross-referenced` with its `source` link, which
@@ -41,11 +41,10 @@ import sys
 import time
 import warnings
 
-from common import background_resources, github_token
+from common import ITEM_TYPES, background_resources, connect_duckdb, github_token, open_ocel, type_tables
 
 background_resources()
 try:   # the PM4Py environment (command `ocel`) lacks the study packages
-    import duckdb
     import requests
     from logdata import dt, source_activity, Study
 except ImportError:
@@ -75,7 +74,7 @@ def validate(folder, out, live_audit=True):
 
 # integrity
 def integrity(study):
-    with duckdb.connect(str(study.db), read_only=True, config={"threads": 1}) as c:
+    with connect_duckdb(study.db, read_only=True) as c:
         def q(sql):
             return c.sql(sql).fetchall()
         names = [name for name, in q("select table_name from information_schema.tables where table_schema='main' and table_type='BASE TABLE'")]
@@ -99,13 +98,13 @@ def integrity(study):
             from main.object_to_object l join main.relation_qualifiers q on q.id=l.qualifier_id"""))
         missing_times = {t: q(f"select count(*) from main.{t} where timestamp is null")[0][0]
                          for t in ("events", "object_to_object", "object_attribute_values")}
-    with closing(sqlite3.connect(study.sqlite.resolve().as_uri() + "?mode=ro", uri=True)) as lite:
+    with closing(open_ocel(study.sqlite)) as lite:
         e2o = Counter(lite.execute("select ocel_event_id,ocel_object_id,ocel_qualifier from event_object"))
         o2o = Counter(lite.execute("select ocel_source_id,ocel_target_id,ocel_qualifier from object_object"))
         by_type = {}
         exported_events = {}
         for base in ("event", "object"):
-            for typ, suffix in lite.execute(f"select ocel_type,ocel_type_map from {base}_map_type"):
+            for typ, suffix in type_tables(lite, base).items():
                 table = '"' + (base + "_" + suffix).replace('"', '""') + '"'
                 base_ids = Counter(r[0] for r in lite.execute(f"select ocel_id from {base} where ocel_type=?", (typ,)))
                 typed = Counter(r[0] for r in lite.execute(f"select ocel_id from {table}"))
@@ -128,20 +127,45 @@ def integrity(study):
         expected = Counter({("created", dt(item["header"]["created_at"])): 1})
         for raw in item["timeline"]:
             a, ts = source_activity(raw)
-            if a and ts and a != "line-commented":
+            if a and ts:
                 expected[a, ts] += 1
         if expected != Counter((e.activity, e.time) for e in study.traces[n] if e.activity != "pushed"):
             mismatched.append(n)
+    # an item recorded twice (the listing repeats an item when a new one shifts its pages while it is read)
+    twice = sorted(n for n, k in Counter(i["header"]["number"] for i in study.source["items"]).items() if k > 1)
+    # each item's object type against GitHub's payload, which has a `pull_request` field for a pull request
+    types = {int(d.lstrip("#")): t for t, d in study.objects.values() if t in ITEM_TYPES}
+    wrong_type = sorted(n for n in study.complete
+                        if types.get(n) != ("pull_request" if study.items[n]["header"]["kind"] == "pr" else "issue"))
+    # the state at the end of the events, with the closings added from `closed_at`, against GitHub's header
+    final_state = {}
+    for n, item in study.items.items():
+        changes = [raw["event"] for raw in item["timeline"] if raw.get("event") in ("closed", "reopened")]
+        state = "closed" if changes and changes[-1] == "closed" else "open"
+        merged = any(raw.get("event") == "merged" for raw in item["timeline"])
+        head = item["header"]
+        if state != head["state"] or merged != bool(head.get("merged_at")):
+            final_state[n] = {"events": state + (", merged" if merged else ""),
+                              "github": head["state"] + (", merged" if head.get("merged_at") else ""), "closed_at": head.get("closed_at")}
     report = {"repository": study.source["repository"], "native_counts": counts, "duplicate_ids": duplicates,
               "ids_shared_across_tables": global_duplicate_ids, "dangling_refs": orphans, "missing_timestamps": missing_times,
-              "sqlite": transfer, "recorded_payloads": {"items": len(study.items), "skipped_by_the_extraction": sorted(study.source["skipped"]),
-                                                        "items_whose_events_differ_from_the_record": mismatched}}
+              "sqlite": transfer, "recorded_payloads": {"items": len(study.items), "items_recorded_twice": twice,
+                                                        "skipped_by_the_extraction": sorted(study.source["skipped"]),
+                                                        "items_whose_events_differ_from_the_record": mismatched,
+                                                        "items_whose_type_differs_from_github": wrong_type,
+                                                        "events_completed_past_the_listing_limit": sum(
+                                                            1 for i in study.items.values() for e in i["timeline"] if e.get("completed_from")),
+                                                        "closings_added_from_closed_at": sum(
+                                                            1 for i in study.items.values() for e in i["timeline"] if e.get("inferred_from"))},
+              "final_state_differs_from_github": final_state}
     report["failed"] = ([f"duplicate ids in {k}" for k, v in duplicates.items() if v] + [f"dangling {k}" for k, v in orphans.items() if v]
                         + [f"missing times in {k}" for k, v in missing_times.items() if v]
                         + (["ids shared across tables"] if global_duplicate_ids else [])
                         + [f"sqlite {k}: {v}" for k, v in transfer.items() if v is False or (k == "integrity" and v != "ok")
                            or (k != "integrity" and not isinstance(v, bool) and v)]
-                        + ([f"{len(mismatched)} items whose events differ from the recorded payloads"] if mismatched else []))
+                        + ([f"{len(mismatched)} items whose events differ from the recorded payloads"] if mismatched else [])
+                        + ([f"{len(wrong_type)} items whose object type differs from GitHub's"] if wrong_type else [])
+                        + ([f"items recorded twice: {twice}"] if twice else []))
     return report
 
 
@@ -150,7 +174,7 @@ def ocel_validation(path):
     """PM4Py's relational checks, and whether PM4Py's import gives every event, event-to-object link, object and
     object-to-object relation, less the objects that no event links to and their relations, which PM4Py leaves out."""
     passed, failed = ocel20_rel_validation.apply(str(path))
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(open_ocel(path)) as db:
         counts = {t: db.execute("select count(*) from " + t).fetchone()[0]
                   for t in ("event", "object", "event_object", "object_object")}
         objects = dict(db.execute("select ocel_id, ocel_type from object"))
@@ -182,7 +206,7 @@ def ocel_validation(path):
 # history
 def from_duckdb(db):
     """The dated history of the relations whose source is an object of the log (not an `external_issue`)."""
-    with duckdb.connect(str(db), read_only=True, config={"threads": 1}) as c:
+    with connect_duckdb(db, read_only=True) as c:
         rows = c.sql("""select o.source_object_id, o.target_object_id, q.description, o.timestamp, o.qualifier_value is null
             from main.object_to_object o join main.relation_qualifiers q on q.id = o.qualifier_id
             join main.objects s on s.id = o.source_object_id join main.object_types t on t.id = s.object_type_id
@@ -191,8 +215,8 @@ def from_duckdb(db):
 
 
 def from_ocel(sqlite):
-    with closing(sqlite3.connect(Path(sqlite).resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        types = dict(db.execute("select ocel_type, ocel_type_map from event_map_type"))
+    with closing(open_ocel(sqlite)) as db:
+        types = type_tables(db, "event")
         object_type = dict(db.execute("select ocel_id, ocel_type from object"))
         out = Counter()
         for event_type in ("created", "review_requested", "review_request_removed", "assigned", "unassigned", "cross-referenced"):
@@ -205,7 +229,7 @@ def from_ocel(sqlite):
             for eid, oid, q in links:
                 by_event.setdefault(eid, []).append((oid, q))
             for eid, objs in by_event.items():
-                issue = next((o for o, q in objs if q in OWN_ITEM and object_type[o] == "issue"), None)
+                issue = next((o for o, q in objs if q in OWN_ITEM and object_type[o] in ITEM_TYPES), None)
                 for oid, q in objs:
                     if q in TARGETS and oid != issue:
                         action = "remove" if event_type in REMOVE else "add"
@@ -215,9 +239,9 @@ def from_ocel(sqlite):
 
 def check(folder):
     native = from_duckdb(Path(folder) / "events.duckdb")
-    rebuilt = from_ocel(Path(folder) / "ocel.sqlite")
-    missing, extra = native - rebuilt, rebuilt - native
-    return {"native_dated_rows": sum(native.values()), "rebuilt_from_ocel_events": sum(rebuilt.values()),
+    recovered = from_ocel(Path(folder) / "ocel.sqlite")
+    missing, extra = native - recovered, recovered - native
+    return {"native_dated_rows": sum(native.values()), "recovered_from_ocel_events": sum(recovered.values()),
             "by_qualifier_and_action": dict(Counter(f"{k[2]} {k[4]}" for k in native.elements())),
             "missing_from_ocel": sum(missing.values()), "only_in_ocel": sum(extra.values()),
             "examples_missing": [list(k) for k in list(missing)[:3]], "examples_extra": [list(k) for k in list(extra)[:3]],
@@ -281,11 +305,20 @@ def select(study, count):
     return chosen, {k: len(v) for k, v in buckets.items()}
 
 
+def one_event_per_comment(raw):
+    """`line-commented` and `commit-commented` records as one event per comment, as PyStack't's `_get_events` reads them."""
+    for e in raw:
+        if e.get("event") in ("line-commented", "commit-commented"):
+            yield from ({"event": e["event"], "created_at": c.get("created_at"), "actor": c.get("user")} for c in e.get("comments") or [])
+        else:
+            yield e
+
+
 def role_keys(raw):
     """The accounts and commits PyStack't links, from the live timeline (unresolved commit identities are not scored)."""
     for e in raw:
         a, t = source_activity(e)
-        if not t or not a or a == "line-commented":
+        if not t or not a:
             continue
         actors = [("actor", e.get("user") if a == "reviewed" else e.get("actor"))] if a != "committed" else []
         if a in ("assigned", "unassigned"):
@@ -309,17 +342,20 @@ def audit(study, count):
     with session() as s:
         for n in chosen:
             head = get(s, f"{root}/issues/{n}").json()
-            raw = pages(s, f"{root}/issues/{n}/timeline?per_page=100")
+            # as the extraction reads it: one event per grouped comment, and the events it added past GitHub's listing
+            # limit or from `closed_at` (taken from the record, since the timeline does not list them)
+            raw = list(one_event_per_comment(pages(s, f"{root}/issues/{n}/timeline?per_page=100")))
+            raw += [e for e in study.items[n]["timeline"] if e.get("completed_from") or e.get("inferred_from")]
             expected = Counter({("created", dt(head["created_at"])): 1})
             unsupported = Counter()
             for (a, t), num in Counter(source_activity(e) for e in raw).items():
-                if a and a != "line-commented" and t:
+                if a and t:
                     expected[a, t] += num
                 else:
                     unsupported[str(a)] += num
             actual = Counter((e.activity, e.time) for e in study.traces[n] if e.activity != "pushed")
             target, observed = Counter(role_keys(raw)), Counter()
-            for event in study.traces[n]:
+            for event in (e for e in study.traces[n] if e.activity != "pushed"):   # pushes come from the activity list
                 for role, objects in event.links.items():
                     for o in objects:
                         typ, desc = study.objects[o]

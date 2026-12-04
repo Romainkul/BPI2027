@@ -1,12 +1,14 @@
-"""Shared helpers without third-party imports (usable from the PM4Py environment too): idle priority and one thread for
-the current process, the DuckDB retry, the event times of an OCEL file, which accounts are automated, the GitHub token,
-and the step runner of the two run.py scripts.
+"""Shared helpers without third-party imports at module level (usable from the PM4Py environment too): idle priority and
+one thread for the current process, a DuckDB connection with one thread and the DuckDB retry, a read-only connection to
+an OCEL 2.0 file with SQL for its type tables, event times and initial object rows, SQL lists of names, which accounts
+are automated, the GitHub token, and the step runner of run.py.
 """
 import ctypes
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -15,6 +17,7 @@ from unittest.mock import patch
 CURATED = {"CLAassistant": "CLA service", "snyk-bot": "security scanner", "ultrazeebot": "Zeebe automation",
            "bpmn-io-bot": "bpmn-io automation"}
 SUSPECTED = {"DevAutomationInf": "automation-like name, unverified"}
+ITEM_TYPES = ("issue", "pull_request")   # the object types of the repository's own items
 # set by the venv launcher, so that another Python started with them would load the wrong standard library
 CLEAN_ENV = ("PYTHONHOME", "UV_INTERNAL__PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")
 
@@ -52,9 +55,36 @@ def resilient_duckdb():
     return patch.object(duckdb, "connect", wrapped)
 
 
+def connect_duckdb(path=":memory:", read_only=False):
+    """A DuckDB connection with one thread."""
+    import duckdb
+    return duckdb.connect(str(path), read_only=read_only, config={"threads": "1"})
+
+
+def open_ocel(path):
+    """A read-only connection to an OCEL 2.0 SQLite file."""
+    return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+
+
+def type_tables(s, base):
+    """{type: the suffix of its table `<base>_<suffix>`} of an open OCEL 2.0 file, `base` being `event` or `object`."""
+    return dict(s.execute(f"select ocel_type, ocel_type_map from {base}_map_type"))
+
+
 def event_times(maps):
     """SQL: (ocel_id, ocel_time) of every event of an OCEL 2.0 file, from its `event_<type>` tables (`maps`: the suffixes)."""
     return " union all ".join(f"select ocel_id, ocel_time from 'event_{m}'" for m in maps)
+
+
+def initial_rows(maps):
+    """SQL: (ocel_id, ocel_time) of the initial row of every object of an OCEL 2.0 file, from its `object_<type>` tables
+    (`maps`: the suffixes)."""
+    return " union all ".join(f"select ocel_id, ocel_time from 'object_{m}' where ocel_changed_field is null" for m in maps)
+
+
+def sql_in(names):
+    """SQL list of string literals, for `in`: ('a', 'b')."""
+    return "(" + ", ".join("'" + n.replace("'", "''") + "'" for n in names) + ")"
 
 
 def automated(login, github_type):

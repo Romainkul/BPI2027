@@ -9,7 +9,7 @@ import gzip
 import json
 from pathlib import Path
 
-import duckdb
+from common import ITEM_TYPES, connect_duckdb
 
 
 def dt(value):
@@ -70,7 +70,7 @@ class Study:
         self.traces = {n:[] for n in self.items}
         self.accounts = {}
         self.objects = {}
-        with duckdb.connect(str(self.db),read_only=True,config={"threads":1}) as c:
+        with connect_duckdb(self.db,read_only=True) as c:
             self.accounts.update(c.sql("""select v.object_id,v.attribute_value from main.object_attribute_values v
                 join main.object_attributes f on f.id=v.object_attribute_id and f.description='type'
                 join main.object_types t on t.id=f.object_type_id and t.description='user'""").fetchall())
@@ -85,7 +85,7 @@ class Study:
                     continue
                 event = self.events[eid]
                 typ, desc = self.objects[oid]
-                if typ=="issue" and qual!="source":
+                if typ in ITEM_TYPES and qual!="source":
                     # an event belongs to the item it is recorded on, while a `source` link (the item that made a
                     # cross-reference) is a relation to another item, not membership of its trace
                     anchors[eid].add(int(desc.lstrip("#")))
