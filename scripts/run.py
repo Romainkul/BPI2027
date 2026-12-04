@@ -1,8 +1,7 @@
 """From GitHub to the release package in one command, one process at a time (idle priority, one thread):
 
   1. log        the event log with PyStack't (repos/pystackt), live into a new folder (--mode live, needs a token),
-                offline from the folder's recorded GitHub payloads (--mode rebuild), or the folder as it is
-                (--mode existing);
+                or the folder as it is (--mode existing);
   2. validate   integrity (the tables, their OCEL transfer, the log against the recorded payloads) and the history
                 check, with the live audit in live mode;
   3. variants   the two variants of the log, each a Stack't DuckDB file with its OCEL 2.0 export: full/ (PyStack't's
@@ -31,7 +30,6 @@ from common import background_resources, run_steps
 def steps(a):
     folder, R = Path(a.folder), Path(a.results)
     log = {"live": [("log", ["extraction/extract.py", a.repo, "--out", folder, "--limit", a.limit])],
-           "rebuild": [("log", ["extraction/rebuild.py", folder])],
            "existing": []}[a.mode]
     pm = ["--pm-python", a.pm_python] if a.pm_python else []
     safe = Path(a.release) / "leak-safe"
@@ -49,7 +47,7 @@ if __name__ == "__main__":
     background_resources()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("folder", help="extraction folder (new and empty in live mode)")
-    p.add_argument("--mode", choices=["live", "rebuild", "existing"], default="live")
+    p.add_argument("--mode", choices=["live", "existing"], default="live")
     p.add_argument("--repo", help="live mode: owner/name of the repository")
     p.add_argument("--limit", type=int, default=0, help="live mode: the number of most recent items to extract (0 extracts all)")
     p.add_argument("--name", required=True, help="file name stem of the package")

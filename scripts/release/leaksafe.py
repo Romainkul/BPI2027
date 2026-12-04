@@ -6,7 +6,7 @@
              was known, so a model or a time-based analysis cannot use the future through it.
 
 `build_variants` (run by `release.py variants`) reads <extraction>/events.duckdb, an extraction of every item in any
-state with branch updates (see extraction/rebuild.OPTIONS), and writes <out>/<variant>/<name>.duckdb and
+state with branch updates (see extraction/record.OPTIONS), and writes <out>/<variant>/<name>.duckdb and
 <name>.ocel.sqlite. Both OCEL files are made by PyStack't's own exporter from the DuckDB file next to them.
 
 The leak-safe tables differ from the full ones as follows (`make_leak_safe`, then `renumber_in_time_order`):

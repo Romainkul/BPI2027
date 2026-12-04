@@ -8,7 +8,7 @@ a JSON report to --out, and `all` writes a folder of them. `integrity` and `hist
   history    Does the OCEL 2.0 file still tell who was assigned or asked to review when? OCEL 2.0 has no dated
              object-to-object relations, so the export keeps each (issue, person, qualifier) once, while the DuckDB file
              keeps the dated history in `object_to_object` (an addition, or a removal with qualifier_value NULL). The
-             check rebuilds that history from the OCEL file's events and their links (`created`, `review_requested`,
+             check recovers that history from the OCEL file's events and their links (`created`, `review_requested`,
              `review_request_removed`, `assigned`, `unassigned`, and `cross-referenced` with its `source` link, which
              gives `referenced_by`) and compares it entry by entry with the DuckDB history of the log's items. The author
              of an item outside the log, an `external_issue`, has no event.

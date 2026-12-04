@@ -4,7 +4,7 @@ and never writes the token to disk.
   python -B scripts/extraction/extract.py camunda/camunda-modeler --out modeler/data [--limit 300]
 
 Writes into a new folder: events.duckdb (Stack't tables), ocel.sqlite (OCEL 2.0 export), source.json.gz (the recorded
-GitHub payloads, from which rebuild.py replays the log offline) and manifest.json (the run, the PyStack't code and
+GitHub payloads, see record.py) and manifest.json (the run, the PyStack't code and
 PyStack't's summary of skipped items and branch updates). Every issue and pull request is extracted, in any state,
 with the branch updates of the repository activity list.
 """
@@ -23,7 +23,7 @@ from common import background_resources, resilient_duckdb
 
 background_resources()
 import duckdb
-from rebuild import OPTIONS, capture, export, pystackt_provenance, read_snapshot
+from record import OPTIONS, capture, export, pystackt_provenance, read_snapshot
 
 
 def now():

@@ -596,7 +596,7 @@ def build_dictionary(db, ocel_sqlite, out, title, care, split=None, variants=Non
           f"| `full/promg/{title}/` | PromG export of the full variant: `data/event_log.csv` and one `data/object_<type>.csv` per object type, with JSON headers in `json_files/` |",
           f"| `leak-safe/{title}.duckdb`, `leak-safe/{title}.ocel.sqlite` | the same log without the fields that show something before it was known, with ids in time order |",
           "| `<variant>/tables/` | companion tables keyed to that variant's OCEL ids: `work-items.csv`, `bots.csv`, `object-relations-dated.csv` (the dated object-to-object history), `event-objects-dated.csv` (every event-to-object link with its event's time and type) |",
-          *([f"| `leak-safe/split/` | training and test logs made from the leak-safe log by the unbiased split of Weytjens and De Weerdt |"] if has_split else []),
+          *(["| `leak-safe/split/` | training and test logs made from the leak-safe log by the unbiased split of Weytjens and De Weerdt |"] if has_split else []),
           "| `tables/leaking-fields.csv` | the fields of the full variant that show something before it was known, and what the leak-safe variant does with them |", ""]
 
     if variants:
@@ -804,8 +804,8 @@ def describe_pystackt(ps):
 
 
 def extraction_code(manifest):
-    """The PyStack't that made the log: of the offline rebuild if there was one, else of the live extraction."""
-    return (manifest.get("rebuild") or manifest)["pystackt"]
+    """The PyStack't that made the log."""
+    return manifest["pystackt"]
 
 
 def readme(out, name, manifest, full, safe, has_split, exported_with):
@@ -836,7 +836,7 @@ def readme(out, name, manifest, full, safe, has_split, exported_with):
         "## Files", "", "| File | Contents |", "|---|---|",
         f"| `full/{name}.ocel.sqlite`, `leak-safe/{name}.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: in the leak-safe variant these are the git identities of commits and their `committed_by` relations, which the SQLite and DuckDB files hold. |",
         f"| `full/{name}.duckdb`, `leak-safe/{name}.duckdb` | The same logs in PyStack't's Stack't tables (DuckDB), from which the OCEL files were exported (see Export above). |",
-        f"| `full/promg/` | The full variant as CSV tables with JSON headers, for PromG (event knowledge graphs). |",
+        "| `full/promg/` | The full variant as CSV tables with JSON headers, for PromG (event knowledge graphs). |",
         *(["| `leak-safe/split/` | A training and a test log (OCEL 2.0) made from the leak-safe log by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases. `DATA_DICTIONARY.md` explains it. |"] if has_split else []),
         "| `full/tables/`, `leak-safe/tables/` | Tables keyed to the OCEL ids of their variant (the ids differ between the variants): `object-relations-dated.csv` (when each review request, team request and assignment was added or removed, and when each cross-reference was made), `event-objects-dated.csv` (every event-to-object link with its event's time and type), `work-items.csv` (whether each item is an issue or a pull request, as known when it was opened), `bots.csv` (automated accounts, including some that GitHub types as `User`). |",
         "| `tables/leaking-fields.csv` | The fields of the full variant that show something before it was known, and what the leak-safe variant does with them. |",
@@ -923,7 +923,7 @@ def cmd_variants(argv=None):
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--summary", type=Path, required=True)
     a = p.parse_args(argv)
-    from rebuild import OPTIONS, pystackt_provenance   # here, not at the top: it loads PyStack't's GitHub extractor
+    from record import OPTIONS, pystackt_provenance   # here, not at the top: it loads PyStack't's GitHub extractor
     options = json.loads((a.folder / "manifest.json").read_text(encoding="utf-8"))["options"]
     if options != OPTIONS:   # the leak-safe variant relies on it: open items present, branch updates only while open
         raise SystemExit(f"{a.folder} was extracted with {options}, but the release needs an extraction with {OPTIONS}")
