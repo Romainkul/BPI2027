@@ -1,170 +1,110 @@
-# The release: how the Camunda Modeler log was extracted, its two variants, and how they were checked
+# The release: how the logs were extracted, their two variants, and how they were checked
 
-*For anyone who uses the package. It explains what each variant holds, how the log was extracted, every way in which
-the full log shows something before it was known, what the leak-safe variant does about it, and how each claim was
-checked. Built from the extraction of 1 December 2026 (`modeler/data`) by `scripts/run.py modeler/data --mode
-existing`; the numbers below are from that build.*
+*This document is for anyone who uses the packages. It explains how the logs were extracted, what each variant holds, every way in which the full log shows something before it was known, what the leak-safe variant does about it, and how each claim was checked. The numbers come from the packages built from these extractions (`scripts/run.py <log>/data --mode existing`).*
 
-## 1. What is in the package
+## 1. What is in a package
 
-The log is released twice, and each variant comes in two formats: a DuckDB file in PyStack't's Stack't format (it can
-be loaded and exported again with PyStack't) and the OCEL 2.0 file exported from it by PyStack't.
+Each log is released twice, and each variant comes in two formats: a DuckDB file in PyStack't's Stack't format, which PyStack't can load and export again, and the OCEL 2.0 file exported from it by PyStack't. The full variant is PyStack't's output with one added attribute, `author_history` (the author's standing as of each event), and serves discovery, description and further exports. The leak-safe variant is the same log without anything that shows something before it was known, and serves prediction, any analysis of what was known when, and the training and test logs.
 
-| | `full/` | `leak-safe/` |
+| | Camunda Modeler, `full/` | Camunda Modeler, `leak-safe/` | Kubernetes, `full/` | Kubernetes, `leak-safe/` |
+|---|---:|---:|---:|---:|
+| Events | 130,323 | 124,329 | 443,332 | 429,849 |
+| Objects | 15,034 | 13,611 | 38,099 | 34,144 |
+| Event-to-object links | 287,633 | 271,360 | 945,054 | 913,783 |
+| Object-to-object rows in the OCEL file (undated) | 24,882 | 12,636 | 61,865 | 27,085 |
+
+The ids of the full variant are PyStack't's, in extraction order, and those of the leak-safe variant are numbered anew in time order. The leak-safe variant also holds `split/`, a training and a test log made by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases (§6). Each variant has its own `tables/` keyed to its own ids: work items, bots, the dated history of every object-to-object relation, and every event-to-object link with its time. The package's `DATA_DICTIONARY.md` lists every type, attribute and qualifier with counts, and every difference between the variants.
+
+## 2. How the logs were extracted
+
+The logs were extracted live with a changed PyStack't, on branch `extraction-speed-and-richer-events` of [`repos/pystackt`](repos/pystackt) (commit `f605a26`, with 38 offline tests). The changes send fewer requests, keep more of each event (labels, review states as submitted, cross-reference sources, milestones, dated titles, branch updates), handle deleted accounts, make one commit object per commit, link cross-references, and give an OCEL 2.0 export that tools load.
+
+| | Camunda Modeler | Kubernetes enhancements |
 |---|---|---|
-| What it is | PyStack't's output, with one added attribute (`author_history`, the author's standing as of each event) | the same log without anything that shows something before it was known |
-| Use it for | discovery, description, further exports with PyStack't | prediction, any analysis of what was known when, and the training and test logs |
-| Events | 119,161 of 57 types | 113,081 of 56 types |
-| Objects | 14,111 | 12,664 |
-| Event-to-object links | 261,572 | 247,780 |
-| Object-to-object rows in the OCEL file (undated) | 21,630 | 10,133 (only relations that hold from the start) |
-| Ids | PyStack't's, in extraction order | numbered anew in time order |
+| Collected | 3 December 2026, 17:26 to 19:31 UTC, 1.18 s per item | 4 December 2026, 07:18 to 09:35 UTC, 1.25 s per item |
+| Items | 6,336 (3,554 issues and 2,782 pull requests), 619 of them open | 6,513 (1,565 issues and 4,948 pull requests), 432 of them open |
+| Skipped after an error | none | none |
+| Branch updates | 2,958 `pushed` events on 1,515 of the 1,580 pull requests opened since the list starts | 140 `pushed` events on 138 of the 2,087 pull requests opened since the list starts |
 
-The leak-safe variant also holds `split/`: a training and a test log made by the unbiased split of Weytjens and De
-Weerdt (2022), with pull requests as cases (§6).
+Every item is extracted in any state, so that open items are part of the log. GitHub's issue listing leaves out some items that it returns when asked by number (2 in the Camunda Modeler and 20 in Kubernetes when they were extracted), so every number missing from the listing is requested. The log is built directly from this extraction. Every GitHub response that PyStack't reads is also recorded, with the fields it uses, in `<log>/data/source.json.gz`, and the integrity check compares every item's events with it (§5). The run, the PyStack't commit and PyStack't's summary are in `<log>/data/manifest.json`. The time an extraction takes is set by GitHub's response times (0.7 to 2.2 s per request) and by its limit of 5,000 requests per hour, not by the local CPU.
 
-Each variant has its own `tables/` keyed to its own ids (work items, bots, the dated history of every
-object-to-object relation, and every event-to-object link with its time). The package's `DATA_DICTIONARY.md` lists every
-type, attribute and qualifier with counts, and every difference between the variants.
+Four limits remain:
 
-## 2. How the log was extracted
+- **Branch updates** come from GitHub's repository activity list, which starts on 7 March 2023 for the Camunda Modeler and on 20 March 2023 for Kubernetes, and covers only the repository's own branches. Pull requests from forks and older ones get no `pushed` events. The leak-safe variant does not need them, since it links the commits of a merged pull request from its merge.
+- **Timeline reviews leave out inline-only comment replies**, so review counts per pull request are lower than those of GitHub's review list (89 against 131 on 40 pull requests of the Camunda Modeler, checked on 1 December 2026). Whether and when the person asked answered is almost unaffected: one first review was missing on those 40 pull requests.
+- **Account attributes** (`login`, `type`, `url`) are values at extraction, as GitHub keeps no history of them (§4).
+- **Other links between items** are events without the other item. PyStack't links cross-references to the item that made them, but `connected` and `disconnected` (an issue and a pull request linked in GitHub's development panel), sub-issue and parent-issue events, blocking events and duplicate marks keep only the event, and issue-type events keep no type name. They are rare: 201 events in the Camunda Modeler log and 23 in the Kubernetes log.
 
-The log was extracted with PyStack't and a set of changes: fewer requests, richer events, robust handling of deleted
-accounts, one commit object per commit, linked cross-references, push records, title histories, and an OCEL 2.0 export
-that tools load completely. The changes are on branch `extraction-speed-and-richer-events` of
-[`repos/pystackt`](repos/pystackt) (head `0d01dbb`, with 37 offline tests).
+## 3. What 'leak' means here
 
-| Step | When | How |
-|---|---|---|
-| Collect | 1 December 2026, 14:53–16:34 UTC | PyStack't 0.1.0 behind a faster API boundary (a wrapper whose speed-ups are now part of the changed PyStack't), on every item closed at that time: 5,708 items in 6,023 s, 1.06 s per item, where unmodified 0.1.0 needs about 3.3 s. Every GitHub payload used is kept in a ledger, `modeler/data/source.json.gz`, with the run record in `modeler/data/manifest.json`. |
-| Build | 2 December 2026 | The ledger replayed offline through the changed PyStack't, then `export_to_ocel2` ([`rebuild.py`](scripts/extraction/rebuild.py)). The manifest records the PyStack't commit. #4452 is left out: an account deleted from GitHub stopped 0.1.0 halfway through its timeline. |
-
-**The changes do not alter the log.** Replayed with the new options off, the ledger gives every one of the 5,707
-complete items exactly as PyStack't 0.1.0 does, in every event, timestamp, linked object, qualifier and attribute. Live
-on the 60 newest closed items (2 December 2026), the changed code returned the same traces as 0.1.0 with 62 requests
-instead of 150. Replaying the ledger with the later commits gives the same native tables and the same OCEL contents.
-The push records and title histories were checked on a live sample (§5). The extraction waits on GitHub's response
-times (0.7–2.2 s per request), not on the rate limit or the local CPU.
-
-Limits of this build:
-
-- **What only a live extraction records.** The ledger of 1 December was collected with 0.1.0's requests, so this build
-  has no `pushed` events (GitHub's time of each branch update), no title histories, no `commit_id` and `state_reason`
-  on closings, and no values on `external_issue` objects; #4452 is missing. A live extraction with the changed
-  PyStack't (`scripts/run.py <new folder> --mode live`, about 2 hours) records all of them.
-- **Push records cover the repository's own branches from 7 March 2023**, when GitHub's activity record starts. Pull
-  requests from forks (10 of 221 among the 300 most recent items) and older ones get no push times. The leak-safe
-  variant does not need them: it links the commits of a merged pull request from its merge.
-- **Timeline reviews leave out inline-only comment replies**, so review counts per pull request are lower than those of
-  the reviews endpoint (89 against 131 on 40 pull requests). Whether and when the person asked answered is almost
-  unaffected (one first review missing on 40 pull requests).
-- **GitHub's issue listing skips two closed issues**, #2970 and #5868, in every state, although it returns them when
-  asked by number (checked on 3 December 2026; the other 36 numbers it skips are deleted, inaccessible or moved to other
-  repositories). PyStack't reads items from the listing, so they appear only as `external_issue` objects.
-
-## 3. What "leak" means here
-
-A field leaks when it shows, at some time, something that was not known at that time: a value recorded at extraction
-but stamped earlier, an event or link whose presence depends on what happened later, or an order or id that reflects
-the item's future. Any analysis that cuts the log at a moment (a prediction at 48 hours, a training log ending at a
-date) inherits such a field as information from the future. The full variant keeps these fields and labels them
-(`tables/leak-prone-fields.csv`); the leak-safe variant removes each one.
+A field leaks when it shows, at some time, something that was not known at that time: a value recorded at extraction but stamped earlier, an event or link whose presence depends on what happened later, or an order or id that reflects the item's future. Any analysis that cuts the log at a moment, such as a prediction at 48 hours or a training log ending at a date, inherits such a field as information from the future. The full variant keeps these fields and lists them in `tables/leaking-fields.csv`, and the leak-safe variant removes each one.
 
 ## 4. The leaks, their evidence, and what the leak-safe variant does
 
+The evidence is from the Camunda Modeler log.
+
 | # | Where | What it shows too early | Evidence | Leak-safe variant |
 |---|---|---|---|---|
-| 1 | `author_association` on `created`, `commented`, `reviewed` | GitHub's value at extraction: a newcomer whose pull request was merged shows `CONTRIBUTOR` on that pull request | of the pull requests whose author shows `NONE`, 2% were merged, against 34% of real first pull requests; it adds 0.05–0.10 AP to the merge task | removed; `author_history` (computed as of each event from earlier events) stays in both |
-| 2 | `committed` events and the commit objects' times | git metadata: a commit can be dated before the push, and rebases and force-pushes rewrite commits, so a pull request shows its final commits from the start | 2,467 `committed` events on 1,436 pull requests (52%) are dated before the pull request was opened, up to 811 days; "commits by 48 h" is the strongest leaking feature of the merge task (AP 0.46 → 0.66) | `committed` events removed; a merged pull request is linked to its commits from its `merged` event (`contains`), the commit objects start there, and the git date stays as the attribute `committer_date` |
-| 2b | the commit list attached to a closing | a closing can be followed by a reopening; a commit list shown only at the last closing tells which closings are final | an earlier build linked the commits of all 2,746 pull requests with commits from their last closing; 17 of them were closed more than once, so on those a closing without commits was always followed by a reopening. In this build no link differs between final closings and closings followed by a reopening | commits only at merges (a merge cannot be undone); the 1,276 commits of the 417 pull requests never merged are only in the full variant |
-| 3 | the OCEL `object_object` table | OCEL 2.0 has no time on these relations, so every review request, assignment and cross-reference ever made looks as if it held from the start | 24,146 dated rows (1,845 removals) become 21,630 static triples; the dated history rebuilt from the events matches the DuckDB history entry for entry | only `created` and `committed_by` (true from the start) stay; the dated history is in the events and in `tables/object-relations-dated.csv` |
-| 4 | links from `pushed` (`head`) and `referenced` (`commit`) events to commit objects | the link exists only when the commit survived into a final commit list, so its absence tells that the branch was rewritten later | on the live sample of 300 items: 139 `head` and 62 `commit` links; 61 commits that a force-push replaced are still referenced on GitHub and are not in `develop` | links removed; the SHAs stay as attributes (`after_sha`, `before_sha`, `commit_id`) |
-| 5 | `issue.title` | without a title history, the title at extraction, stamped from the opening | 14% of pull requests merged later were renamed after 48 h, against 7% of abandoned ones | removed in this build; with the title histories of a live extraction, the variant keeps every title with its date |
-| 6 | `external_issue` `title`, `state`, `closed_at`, `merged_at` | values at extraction of items in other repositories | filled only by a live extraction | removed |
-| 7 | export copies inside the DuckDB file | PyStack't leaves its OCEL and PromG export schemas in the file | — | not shipped in either variant |
-| 8 | ids and the stored order of rows | PyStack't numbers every row from one counter while it works through the items one by one, so the ids of an item form one block whose size is its whole history | rank correlation 0.96 between the gap to the next item's first event id and the item's number of events | every row numbered anew in time order, and every table of the DuckDB and the OCEL file stored in id order |
-| 9 | `pushed` events made while the pull request was closed | PyStack't assigns a branch's updates up to the pull request's last closing, so an update between a closing and a reopening is there only if it is reopened later | 1 on the live sample (none in this build, which has no push records) | removed |
-| 10 | `external_issue` objects of `camunda/camunda-modeler` itself | the log holds the items closed at extraction, so an item of the repository that mentions a log item but is not in the log was still open: the type of the `source` tells the mentioning item's state at extraction | 119 objects with 186 cross-references; 117 of them were open on 1 December; the other 2 are the issues GitHub's listing skips (§2) | the cross-references and objects removed |
-| 11 | `review_state` `dismissed` | GitHub gives a review's state at extraction, so a review dismissed later shows `dismissed` from its submission | 16 reviews on 15 pull requests (14 merged), dismissed 0.01 to 629 h later; the state at submission was not recorded, and an empty value would mark the later dismissal just the same | the 16 reviews removed, and with them the answers they gave: 5 of the 4,131 review requests of prediction task (b) were answered within 24 h only by such a review, and count as not answered in the leak-safe variant (outcomes can be taken from the full variant) |
+| 1 | `author_association` on `created`, `commented`, `reviewed` | GitHub's value at extraction: a newcomer whose pull request was merged shows `CONTRIBUTOR` on that pull request | of the pull requests whose author shows `NONE`, 2% were merged, against 32% of first pull requests by their history | removed, while `author_history` (computed as of each event from earlier events) stays in both |
+| 2 | `committed` events and the times of commit objects | git metadata: a commit can be dated before the push, and rebases and force-pushes rewrite commits, so a pull request shows its final commits from the start | 2,656 `committed` events on 1,596 pull requests (57% of those with commits) are dated before the pull request was opened, up to 811 days | `committed` events removed. A merged pull request is linked to its commits from its `merged` event (`contains`), the commit objects start there, and the git date stays as the attribute `committer_date`. The commits of pull requests never merged are only in the full variant, because a commit list shown at a closing would tell a final closing from one that is reopened later |
+| 3 | the OCEL `object_object` table | OCEL 2.0 has no time on these relations, so every review request, assignment and cross-reference ever made looks as if it held from the start | 27,525 dated rows, 1,948 of them removals, become 24,882 undated triples, and the dated history recovered from the events matches the DuckDB history entry for entry | only `created` and `committed_by`, which hold from the start, stay. The dated history is in the events and in `tables/object-relations-dated.csv` |
+| 4 | links from `pushed` (`head`) and `referenced` (`commit`) events to commit objects | the link exists only when the commit survived into a final commit list, so its absence tells that the branch was rewritten later | 1,235 `head` and 1,500 `commit` links | links removed, while the SHAs stay as attributes (`after_sha`, `before_sha`, `commit_id`) |
+| 5 | `external_issue` `title`, `state`, `closed_at`, `merged_at` | values at extraction of items outside the log | `title` 1,862, `state` 1,862, `closed_at` 1,754, `merged_at` 1,220 values | removed |
+| 6 | export copies inside the DuckDB file | PyStack't leaves its OCEL and PromG export schemas in the file | none needed | not shipped in either variant |
+| 7 | ids and the stored order of rows | PyStack't numbers every row from one counter while it works through the items one by one, so the ids of an item form one block whose size is its whole history | rank correlation 0.982 between the gap to the next item's first event id and the item's number of events | every row numbered anew in time order, and every table of the DuckDB and the OCEL file stored in id order |
 
-Kept on purpose, in both variants:
+PyStack't records three other values as they were known, so they need no fix. Titles are dated by their renames, review states are those at submission (GitHub shows a review dismissed later as `dismissed`, and the later `review_dismissed` event carries the earlier state), and branch updates are assigned to a pull request only while it is open. The leak audit (§5) checks that each stays so.
 
-- **Account attributes** (`login`, `type`, `url`) are current values. We found no outcome information in them: none of
-  the 752 accounts lacks attributes, every profile was found, the login `Copilot` belongs to two ids, and the one
-  deleted-account placeholder (`ghost`, an account deleted before extraction) opened no pull request; it is the actor
-  of 333 assignments in 2018–2019, 21 comments and 10 issues.
-- **Branch updates before the opening** of a pull request: branch work that is known once the pull request exists.
-- **The population.** The log holds the items closed at extraction. An item's presence therefore tells that it closed
-  by 1 December 2026, and a log cut at an earlier time still holds only items that closed later. This is a property of
-  the extraction, documented with `tables/coverage.csv`; the split handles it with its end window (§6). An extraction
-  with the open items as well (`--include-open`) removes it.
+Two kinds of values are kept on purpose, in both variants:
+
+- **Account attributes** (`login`, `type`, `url`) are current values. We found no outcome information in them: none of the 924 GitHub accounts lacks attributes, and the login `Copilot` belongs to two ids.
+- **Branch updates before the opening** of a pull request are branch work that is known once the pull request exists.
 
 ## 5. How the claims were checked
 
 | Check | What it proves | Result |
 |---|---|---|
-| Commit invariants (`checks.commits` of the variants step) | the leak-safe commit links equal the full variant's (pull request, commit) pairs of merged pull requests; `committed_by` equals the full variant's committers; commit attributes are timed at the first merge; every other event type is unchanged, and the removed events (pushes while closed, dismissed reviews, cross-references from items not in the log) are exactly those found again in the full variant | all passed |
-| Renumbering (`checks.renumbering`) | a fingerprint of the content that does not depend on ids (objects with attribute histories, events with attributes and links, relations, each object's links) is the same before and after; no event and no object has an id above that of a later one | passed; 0 and 0 out of order |
-| Re-export (`checks.reexport_differs`) | `pystackt.export_to_ocel2` on each released DuckDB file gives the OCEL file next to it, table by table | identical, both variants |
-| Dated relations (`checks.dated_relations_unmatched`) | every dated relation of the full variant reaches the leak-safe table, unless one of its objects was removed (186 rows, the cross-references of fix 10) | 0 unmatched |
-| Leak audit (`leaksafe.py audit`) | one check per leak of §4, plus closings whose links differ by whether they are final, run on every OCEL and DuckDB file of the package, the training and test logs included | 0 findings in the leak-safe files; every finding in the full variant is a labelled one |
-| PM4Py 2.7.11.12 | the 24 OCEL 2.0 relational checks and a strict import, of both variants and both split logs | all pass; every object and link loads |
+| Integrity (`validate.py integrity`) | ids unique within and across tables, no dangling reference, no missing time, the OCEL file holds exactly the events, objects and links of the DuckDB file, and every item's events match the recorded payloads (activity and time) | passed |
+| Dated history (`validate.py history`) | the dated history of review requests, assignments and cross-references, recovered from the OCEL events and their links, equals the DuckDB history entry by entry | all recovered: 25,663 dated rows in the Camunda Modeler, 51,851 in Kubernetes |
+| Commit links (`checks.commits` of the variants step) | the leak-safe `contains` links equal the full variant's (pull request, commit) pairs of merged pull requests, `committed_by` equals the full variant's committers, commit attributes are timed at the first merge, and every event type other than `committed` is unchanged | passed |
+| Renumbering (`checks.renumbering`) | a fingerprint of the content that does not depend on ids (objects with their attribute histories, events with their attributes and links, relations, each object's links) is the same before and after, and no event or object has an id above that of a later one | passed: same content, 0 events and 0 objects out of time order |
+| Dated relations (`checks.dated_relations_unmatched`) | every dated relation of the full variant reaches the leak-safe table | 0 unmatched |
+| Leak audit (`leaksafe.py audit`) | one check per leak of §4, plus titles without their history, review states shown as `dismissed`, branch updates made while closed, commits timed before any event links them, and closings whose links differ by whether they are final, on every OCEL and DuckDB file of the package, the training and test logs included | 0 findings in the leak-safe files, and every finding in the full variant a listed one |
+| PM4Py 2.7.11.12 | the 24 OCEL 2.0 relational checks and a strict import of both variants and both split logs, whose events, event-to-object links, objects and object-to-object relations must equal the stored rows, less the objects that no event links to and their relations (PM4Py's importer leaves these out) | all pass. Left out by PM4Py's importer: full/modeler.ocel.sqlite: 44 objects and 46 relations, leak-safe/modeler.ocel.sqlite: 92 objects and 4,484 relations, full/kubernetes.ocel.sqlite: 1,084 objects and 1,142 relations, leak-safe/kubernetes.ocel.sqlite: 1,828 objects and 10,573 relations |
 | Loading examples | the package's SQL and PM4Py examples on both variants | all run |
-| Live sample with push records | on the 300 most recent items, extracted live on 3 December 2026 with the push records and rebuilt from its ledger with the committed PyStack't (`0d01dbb`): the title histories, the branch updates, the force-pushes and the variants built from it | 42 items renamed 55 times, 0 problems in the title chains; 471 `pushed` events, 1 of them while its pull request was closed; 421 of the 421 force-pushes on pull requests the record covers match an activity record; for all 210 pull requests with updates, the last update is the final head; both variants pass every check of this table, and the audit finds nothing in the leak-safe one |
-| Referenced commits | whether GitHub keeps a `referenced` event after its commit was rewritten away (it does: the event is not a survival signal, the `commit` link is) | of 530 `referenced` events on the live sample, 62 point to a commit in a final commit list and 61 to a commit that a force-push replaced; GitHub still lists those 61, and none is in `develop` (asked on 3 December 2026) |
-| Accounts and closings | that account values carry no outcome (§4, kept on purpose), and that no link of a closing differs by whether the item is reopened later | as stated in §4; no such link in either variant |
-| Open items | an extraction in every state (`--include-open`) of the 300 most recent items, 3 December 2026: 54 open items (33 issues, 21 pull requests) through both variants, the leak audit and the split | each open item is an ordinary `issue` object without a `closed` event; no item of the repository in that range is an `external_issue`; every check passes, and the split lists the 54 items without using them as cases |
-| Independent review | a second model, given read access to the package and none of our conclusions, looked for leaks with its own queries (19 scripts, on the build before fixes 2b, 9–11) | its findings are fixes 2b, 10 and 11, the split's schema and metadata (§6), and the row order of the OCEL files (now stored in id order); it confirmed the rest clean |
 
 ## 6. The training and test logs
 
-Made from the leak-safe variant by `scripts/release/split.py split`, with pull requests as cases (`split/split.json`):
+The leak-safe variant's `split/` is made by `scripts/release/split.py split`, following Weytjens and De Weerdt (2022) with pull requests as cases. A case runs from its opening to its last closing. The paper's code ends a case at its last event, but 99% of the Modeler's pull requests have later events, such as a branch deletion or a cross-reference years later. A pull request still open at the end of the log runs to the log's last event.
 
-1. The 2% longest cases are dropped: open longer than 58.5 days (54 pull requests).
-2. Cases that start in the last 58.5 days before the end of data are dropped, because the log holds closed items only
-   (79).
-3. The separation time, 2025-08-13 13:46:10 UTC, is the start of the last 20% of the remaining cases.
-4. Training: the 2,087 pull requests completed before the separation. Test: the 529 still running at the separation or
-   started after it (5 started before it; their earlier events are in the test log).
+| Step | Rule | Camunda Modeler | Kubernetes |
+|---|---|---|---|
+| 1 | drop the longest cases, at most 5% of them, at the cutoff that gives the largest training set | 96 of 2,782 pull requests (3.5%), open longer than 34.1 days | 246 of 4,948 pull requests (5.0%), open longer than 300.3 days |
+| 2 | drop the cases that start in the end window, the last period before the end of data as long as the cutoff, since 'we cannot be 100% certain which cases are completed', and the pull requests still open | 44 (end window from 30 October 2026 to 3 December 2026), and 29 open | 494 (end window from 6 February 2026 to 4 December 2026), and 119 open |
+| 3 | separation time: the start of the last 20% of the remaining cases | 26 September 2025, 09:27 UTC | 16 August 2024, 15:24 UTC |
+| 4 | training: the cases completed before the separation, test: the cases still running at the separation or started after it, from their start | 2,110 and 532 (3 of them started before the separation) | 3,316 and 892 (50 of them started before the separation) |
 
-| | Training log | Test log |
-|---|---:|---:|
-| Events | 34,274 | 11,404 |
-| Objects | 6,844 | 1,915 |
-| Event-to-object links | 79,778 | 26,074 |
-| Object-to-object rows | 5,373 | 1,488 |
+| | Modeler, training log | Modeler, test log | Kubernetes, training log | Kubernetes, test log |
+|---|---:|---:|---:|---:|
+| Events | 36,026 | 12,564 | 145,223 | 43,272 |
+| Objects | 6,927 | 1,917 | 14,796 | 4,668 |
+| Event-to-object links | 83,447 | 28,414 | 317,444 | 95,081 |
+| Object-to-object rows | 5,421 | 1,475 | 9,511 | 2,839 |
 
-Each log holds the events linked to its own cases, within its own period; the relations whose source is one of its
-cases or their commits; and the objects those reach, with attribute values up to the log's end. Commits are timed at
-their first link in the log. The schema of each log names only the event types, object types and attributes that have
-data in it: the training log's schema would otherwise list 22 event types without events in it, 11 of which first occur
-after the separation (such as `auto_squash_enabled`). Every check of the window (no event, object row or relation at or
-after the end; commits not timed before their first link; every dated relation between objects of the log; foreign
-keys; integrity) and the leak audit pass for both.
+Each log holds the events linked to its own cases within its own period: the training log up to the separation, and the test log up to the end of data, so that every outcome can be read from it. As in the paper, only test prefixes that end between the separation and the start of the end window are evaluated, since earlier prefixes would miss the training cases still running and later ones the cases that start in the end window. Each log also holds the relations of its cases and their commits, and the objects these reach, with attribute values up to the log's end. The checks of both cuts, in `split.json`, and the leak audit pass for both logs. The package's `DATA_DICTIONARY.md` (§11) gives the details.
 
-Three things to know:
+Three properties of the split matter for its use:
 
-- **One event is in both logs**: a cross-reference made on 13 August 2025 on a training case by a test case that was
-  opened before the separation. The test case's object is therefore in the training log too, with its opening values.
-  Objects that both periods use are in both logs, each with its values up to that log's end: 32 accounts, 3 teams and
-  15 issues (`split.json`, `in_both_logs`).
-- **The method selects the test set.** A test case closed within 58.5 days and before the end of data, so pull
-  requests that stay open longer are in neither log. They are mostly abandoned: among pull requests still open 48 h
-  after opening, 80.6% of training cases and 76.8% of test cases were merged, against 20.4% of those dropped as too
-  long. Results on the split describe pull requests that close within 58.5 days.
-- **Only `train.*` holds nothing after the separation.** The test log, `cases.csv` (closing times), `split.json`, both
-  whole variants with their tables, and `tables/coverage.csv` all show the test period or its outcomes. Test prefixes
-  for any time are cut with `split.py window`; deleting events alone would leave commit objects that start at the
-  merge.
+- **Events in both logs.** An event that links a training case and a test case, a cross-reference between them, is in both logs, with the objects it reaches. Objects that both periods use are in both logs, each with its values up to that log's end. In the Camunda Modeler, 44 objects and no events are in both logs, in Kubernetes 625 objects and 11 events (`in_both_logs` in `split.json`).
+- **The cases each set holds.** A case of either log closed within the cutoff, so the pull requests that stay open longer, mostly abandoned, are in neither log. Results on the split describe pull requests that close within that time.
+- **What shows the test period.** Only `train.*` and `train.cases.csv` hold nothing after the separation. The test log, `cases.csv`, `split.json` and both whole variants with their tables show the test period or its outcomes. Test prefixes for any time are cut with `split.py window`, since deleting events alone would leave commit objects that start at the merge.
 
 ## 7. Reproduce
 
 ```bash
-# variants, training and test logs, package and its checks (offline; about 4 minutes)
-python -B scripts/run.py modeler/data --mode existing --steps "variants;split;package" --pm-python <python with pm4py>
-# the leak audit alone
-python -B scripts/release/leaksafe.py audit modeler/release
+# variants, training and test logs, package and its checks (offline)
+python -B scripts/run.py modeler/data --mode existing --name modeler --release modeler/release --results modeler/results --pm-python <python with pm4py>
+python -B scripts/run.py kubernetes/data --mode existing --name kubernetes --release kubernetes/release --results kubernetes/results --pm-python <python with pm4py>
+# a new live extraction (needs a GitHub token), followed by the same steps
+python -B scripts/run.py <new folder> --mode live --repo camunda/camunda-modeler --name modeler --release <release folder> --results <results folder> --pm-python <python with pm4py>
 ```
-
-The check results go to `modeler/results/`. The live sample, referenced commits, accounts and closings, and the open
-items of §5 were checked once, with a script that is not part of the repository.

@@ -1,0 +1,71 @@
+{
+  "title": "BPI Challenge 2027: object-centric event log of kubernetes/enhancements",
+  "version": "release candidate",
+  "resource_type": "dataset",
+  "description": "Object-centric event log (OCEL 2.0 and PyStack't's Stack't format) of all issues and pull requests of the public GitHub repository kubernetes/enhancements, in any state, extracted with PyStack't, for the BPI Challenge 2027. Two variants: the full log, and a leak-safe log (with training and test logs) that shows nothing before it was known.",
+  "keywords": [
+    "process mining",
+    "object-centric process mining",
+    "OCEL 2.0",
+    "event log",
+    "BPI Challenge",
+    "GitHub",
+    "predictive process monitoring",
+    "data leakage"
+  ],
+  "source": "https://github.com/kubernetes/enhancements",
+  "observation_utc": "2026-12-04T09:35:18.070091+00:00",
+  "work_items": 6513,
+  "extraction": {
+    "tool": "PyStack't",
+    "pystackt": {
+      "version": "0.1.0",
+      "commit": "f605a261613c64edda848bea743a5fdc43031e05",
+      "branch": "extraction-speed-and-richer-events",
+      "uncommitted_src_changes_sha256": null
+    },
+    "options": {
+      "only_closed": false,
+      "push_records": true
+    },
+    "functions": [
+      "get_github_log"
+    ]
+  },
+  "export": {
+    "tool": "PyStack't",
+    "pystackt": {
+      "version": "0.1.0",
+      "commit": "f605a261613c64edda848bea743a5fdc43031e05",
+      "branch": "extraction-speed-and-richer-events",
+      "uncommitted_src_changes_sha256": null
+    },
+    "functions": [
+      "export_to_ocel2",
+      "export_to_promg"
+    ]
+  },
+  "related": [
+    "https://lienbosmans.github.io/pystackt/",
+    "https://www.ocel-standard.org/"
+  ],
+  "license": "to be decided by the organisers (see README, Reuse)",
+  "creators": [
+    {
+      "name": "<family name, given name of organiser 1>",
+      "affiliation": "<affiliation>",
+      "orcid": "<ORCID, optional>"
+    },
+    {
+      "name": "<family name, given name of organiser 2>",
+      "affiliation": "<affiliation>",
+      "orcid": "<ORCID, optional>"
+    },
+    {
+      "name": "<family name, given name of organiser 3>",
+      "affiliation": "<affiliation>",
+      "orcid": "<ORCID, optional>"
+    }
+  ],
+  "doi": "assigned by the repository at publication"
+}

@@ -8,7 +8,6 @@ runs/
 /PYSTACKT_PR.md
 modeler/report/
 /*/results/
-# local only: earlier studies and retired scripts, a plain clone of the Modeler, logs being extracted
+# local only: earlier studies and retired scripts, and a plain clone of the Modeler
 _archive/
 repos/camunda-modeler/
-kubernetes/

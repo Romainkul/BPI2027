@@ -237,7 +237,7 @@ An event-to-object link has no time of its own: it holds at its event's time (`o
 The relations exist in two forms:
 
 - **Static, in the OCEL file** (`object_object`): one row per source, target and qualifier that were ever related. OCEL 2.0 has no time on these rows, so a removed assignment or request still appears. The leak-safe variant keeps only relations that hold from the moment their source exists (`created`, `committed_by`).
-- **Dated, in the DuckDB file** (`object_to_object`) and in `tables/object-relations-dated.csv` of each variant (in the leak-safe variant, the history of every relation, including those its OCEL and DuckDB files leave out): one row per addition or removal, with its time. The same history can be rebuilt from the OCEL events named below, as was checked entry by entry.
+- **Dated, in the DuckDB file** (`object_to_object`) and in `tables/object-relations-dated.csv` of each variant (in the leak-safe variant, the history of every relation, including those its OCEL and DuckDB files leave out): one row per addition or removal, with its time. The same history can be recovered from the OCEL events named below, as was checked entry by entry.
 
 | Qualifier | Source → target | Meaning | Added by | Removed by | OCEL pairs | Dated additions | Dated removals | First | Last |
 |---|---|---|---|---|---:|---:|---:|---|---|
@@ -343,9 +343,9 @@ Each log keeps only its own period and its own cases:
 - **Event-to-object links** go with their events (83,447 and 28,414).
 - **Object-to-object relations** are those of the leak-safe log, which hold from the start (`created`, `committed_by`), kept when their source is one of the log's cases or one of their commits (5,421 and 1,475). An item that only mentions a case is in the log as the `source` of a `cross-referenced` event, without its relations. The dated history of every relation of its cases up to its end, requests and assignments included, is in `<log>.object-relations-dated.csv` (12,565 and 3,453 rows).
 - **Objects** are those the kept links reach (6,927 and 1,917), with their attribute values up to the log's end.
-- **Commits** are timed at the earliest merge in the log that lists them. In the leak-safe log that merge can be of an item the split leaves out (a dropped case, or a training case for the test log), which the log does not show. Re-timed: 0 and 0.
+- **Commits** are timed at the earliest merge in the log that lists them. In the leak-safe log that merge can be of an item the split leaves out (a dropped case, or a training case for the test log), which the log does not show. Such a commit is timed at its first link in the log instead: 0 in the training log and 0 in the test log.
 - **Checks.** split.json holds the checks of both cuts. The leak audit and PM4Py's OCEL 2.0 checks of both logs passed with those of the two variants.
-- **In both logs.** An event that links a training case and a test case is in both logs (0: none), with the objects it reaches. Objects in both: 29 `user`, 3 `team`, 12 `issue`.
+- **In both logs.** An event that links a training case and a test case is in both logs, with the objects it reaches (none in this split). Objects in both: 29 `user`, 3 `team`, 12 `issue`.
 - **Which cases each set holds.** A case of either log closed within 34.1 days, so pull requests that stay open longer, often abandoned, are in neither log: results on the split describe pull requests that close within that time.
 
 **A hidden test set.** Only `train.*` holds nothing after the separation. Everything else shows the test period or its outcomes: `test.*`, `cases.csv` (closing times and durations), `split.json`, and both whole variants and their `tables/`. A challenge that withholds the test set gives participants `train.*` (with `train.cases.csv`) only. Test prefixes are cut with `split.py window` at a time, which removes every relation and object row after it. A per-case prefix that only deletes events would leave commit objects and `committed_by` rows that start at the merge.

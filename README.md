@@ -8,7 +8,7 @@ This repository holds the BPI Challenge 2027 datasets and the code that builds t
 | Log | Folder | State |
 |---|---|---|
 | Camunda Modeler | `modeler/` | built: its [README](modeler/release/README.md) and [data dictionary](modeler/release/DATA_DICTIONARY.md) |
-| Kubernetes enhancements | `kubernetes/` | being extracted, with the same layout |
+| Kubernetes enhancements | `kubernetes/` | built: its [README](kubernetes/release/README.md) and [data dictionary](kubernetes/release/DATA_DICTIONARY.md) |
 
 ## Layout
 

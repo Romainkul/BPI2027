@@ -1,0 +1,57 @@
+{
+  "window": {
+    "start": "1970-01-01 00:00:00",
+    "end": "2024-08-16 15:24:33"
+  },
+  "cases": 3316,
+  "cut": {
+    "event": 145223,
+    "object": 14796,
+    "event_object": 317444,
+    "object_object": 9511
+  },
+  "commits_timed_at_their_first_link_in_the_cut": 0,
+  "schema_pruned": {
+    "event_types": [
+      "added_to_project_v2",
+      "converted_from_draft",
+      "copilot_work_finished",
+      "copilot_work_started",
+      "disconnected",
+      "issue_comment_pinned",
+      "issue_comment_unpinned",
+      "issue_type_added",
+      "parent_issue_added",
+      "parent_issue_removed",
+      "pinned",
+      "project_v2_item_status_changed",
+      "removed_from_project_v2",
+      "sub_issue_added",
+      "sub_issue_removed",
+      "transferred",
+      "unpinned"
+    ],
+    "object_types": [
+      "team"
+    ],
+    "columns": [
+      "event_closed.commit_id",
+      "event_closed.state_reason",
+      "event_head_ref_force_pushed.after_sha",
+      "event_head_ref_force_pushed.before_sha",
+      "event_reopened.state_reason"
+    ]
+  },
+  "checks": {
+    "event_times_within_window": true,
+    "no_item_opened_at_or_after_end": true,
+    "no_object_row_at_or_after_end": true,
+    "o2o_rows_equal_relations_active_in_window": true,
+    "no_commit_timed_before_its_first_link": true,
+    "foreign_key_violations": 0,
+    "integrity": "ok",
+    "every_dated_relation_between_objects_of_the_cut": true
+  },
+  "dated_relation_rows": 28686,
+  "dated_rows_with_target_outside_cut": 0
+}

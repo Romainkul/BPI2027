@@ -12,20 +12,20 @@ Every issue and pull request of the public GitHub repository `camunda/camunda-mo
 | Objects | 6,336 issue, 5,809 commit, 1,862 external_issue, 1,024 user, 3 team | 6,336 issue, 4,438 commit, 1,862 external_issue, 972 user, 3 team |
 | Event-to-object links | 287,633 | 271,360 |
 
-The leak-safe variant removes GitHub's `author_association` (a value at extraction), replaces commit events timed by git metadata with links from the merge to the final commits (commits of pull requests never merged are only in the full variant), keeps only object-to-object relations that hold from the start (the others stay dated in the events), drops links that exist only for commits that survived, and the values at extraction of items outside the log. `DATA_DICTIONARY.md` §2 lists every difference with its count, and `tables/leaking-fields.csv` lists the fields.
+The leak-safe variant removes what the full variant shows before it was known: GitHub's `author_association` (a value at extraction), commit events dated by git (a merged pull request is linked to its final commits from its merge instead, and the commits of pull requests never merged are only in the full variant), object-to-object relations that change over time (they stay dated in the events), links that exist only for commits that survived, and the values at extraction of items outside the log. It also numbers events and objects anew in time order. `tables/leaking-fields.csv` lists these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.
 
 | | |
 |---|---|
 | Time span | 2015-09-18 to 2026-12-03 (UTC) |
-| Observation | GitHub timelines collected 2026-12-03T17:26 to 2026-12-03T19:31 UTC |
-| Extraction | PyStack't 0.1.0, commit `f605a26` on branch `extraction-speed-and-richer-events`, with the `get_github_log` options {'only_closed': False, 'push_records': True} |
+| Observation | GitHub timelines collected 2026-12-03 17:26 to 19:31 UTC |
+| Extraction | PyStack't 0.1.0, commit `f605a26` on branch `extraction-speed-and-richer-events`, `get_github_log` with `only_closed=False` and `push_records=True` |
 | Export | PyStack't 0.1.0, commit `f605a26` on branch `extraction-speed-and-richer-events`: each OCEL file is `export_to_ocel2` of the DuckDB file next to it |
 
 ## Files
 
 | File | Contents |
 |---|---|
-| `full/modeler.ocel.sqlite`, `leak-safe/modeler.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: in the leak-safe variant these are the git identities of commits and their `committed_by` relations, which the SQLite and DuckDB files hold. |
+| `full/modeler.ocel.sqlite`, `leak-safe/modeler.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: accounts that only authored items outside the log and, in the leak-safe variant, the git identities of commits (`committed_by`). The SQLite and DuckDB files hold them. |
 | `full/modeler.duckdb`, `leak-safe/modeler.duckdb` | The same logs in PyStack't's Stack't tables (DuckDB), from which the OCEL files were exported (see Export above). |
 | `full/promg/` | The full variant as CSV tables with JSON headers, for PromG (event knowledge graphs). |
 | `leak-safe/split/` | A training and a test log (OCEL 2.0) made from the leak-safe log by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases. `DATA_DICTIONARY.md` explains it. |
@@ -49,7 +49,7 @@ python -c "import pystackt; pystackt.export_to_ocel2('full/modeler.duckdb', 'mai
 
 The export writes a copy of the log into schema `ocel2` of the DuckDB file, so run it on a copy if the file should stay as released. To get the OCEL files of this package again, use the PyStack't revision named under Export, or a release that includes its changes. PyStack't 0.1.0 exports the same events, objects and relations from these files, but without keys and without an initial row per object, so that PM4Py then reads only the objects without attributes.
 
-OCEL 2.0 stores object-to-object relations without time. Who was asked to review, or assigned, at a given moment can be rebuilt from the `review_requested`, `review_request_removed`, `assigned` and `unassigned` events and their links (qualifiers `requested_reviewer`, `requested_team`, `assignee`), and cross-references from the `cross-referenced` events and their `source` link. `examples/load_sql.py` shows the query. This was checked against the dated history in the DuckDB file: every entry of the log's items is recovered. `tables/object-relations-dated.csv` of each variant holds the same history ready to use.
+OCEL 2.0 stores object-to-object relations without time. Who was asked to review, or assigned, at a given moment can be recovered from the `review_requested`, `review_request_removed`, `assigned` and `unassigned` events and their links (qualifiers `requested_reviewer`, `requested_team`, `assignee`), and cross-references from the `cross-referenced` events and their `source` link. `examples/load_sql.py` shows the query. This was checked against the dated history in the DuckDB file: every entry of the log's items is recovered. `tables/object-relations-dated.csv` of each variant holds the same history ready to use.
 
 ## Reuse
 
