@@ -491,12 +491,14 @@ def split_section(split):
          f"- **Objects** are those the kept links reach ({tr['object']:,} and {te['object']:,}), with their attribute values up to the log's end.",
          "- **Commits** are timed at the earliest merge in the log that lists them. In the leak-safe log that merge can be "
          "of an item the split leaves out (a dropped case, or a training case for the test log), which the log does not show. "
-         f"Re-timed: {s['train_log'].get('commits_timed_at_their_first_link_in_the_cut', 0):,} and {s['test_log'].get('commits_timed_at_their_first_link_in_the_cut', 0):,}.",
+         "Such a commit is timed at its first link in the log instead: "
+         f"{s['train_log'].get('commits_timed_at_their_first_link_in_the_cut', 0):,} in the training log and "
+         f"{s['test_log'].get('commits_timed_at_their_first_link_in_the_cut', 0):,} in the test log.",
          "- **Checks.** split.json holds the checks of both cuts. The leak audit and PM4Py's OCEL 2.0 checks of both logs "
          "passed with those of the two variants.",
-         f"- **In both logs.** An event that links a training case and a test case is in both logs ({s.get('in_both_logs', {}).get('events', 0):,}: "
-         + (", ".join(f"`{k}` {v:,}" for k, v in s.get("in_both_logs", {}).get("event_types", {}).items()) or "none")
-         + "), with the objects it reaches. Objects in both: "
+         "- **In both logs.** An event that links a training case and a test case is in both logs, with the objects it reaches ("
+         + (", ".join(f"`{k}` {v:,}" for k, v in s.get("in_both_logs", {}).get("event_types", {}).items()) or "none in this split")
+         + "). Objects in both: "
          + (", ".join(f"{v:,} `{k}`" for k, v in s.get("in_both_logs", {}).get("objects", {}).items()) or "none") + ".",
          f"- **Which cases each set holds.** A case of either log closed within {c['duration_cutoff_days']} days, so pull "
          "requests that stay open longer, often abandoned, are in neither log: results on the split describe pull requests "
@@ -803,15 +805,12 @@ def describe_pystackt(ps):
     return code
 
 
-def extraction_code(manifest):
-    """The PyStack't that made the log."""
-    return manifest["pystackt"]
-
-
 def readme(out, name, manifest, full, safe, has_split, exported_with):
     """README.md of the package: what a download holds, where it comes from, how to load it, reuse and verification."""
     repo = manifest["repo"]
     objects = lambda c: ", ".join(f"{n:,} {t}" for t, n in c["objects_by_type"])
+    start, end = (manifest[k][:16].replace("T", " ") for k in ("started_utc", "finished_utc"))
+    options = " and ".join(f"`{k}={v}`" for k, v in manifest["options"].items())
     lines = [
         f"# {name}: object-centric event log of {repo} (BPI Challenge 2027)", "",
         f"Every issue and pull request of the public GitHub repository `{repo}`, in any state, with its full GitHub timeline "
@@ -823,18 +822,19 @@ def readme(out, name, manifest, full, safe, has_split, exported_with):
         f"| Events | {full['events']:,} of {full['event_types']} types | {safe['events']:,} of {safe['event_types']} types |",
         f"| Objects | {objects(full)} | {objects(safe)} |",
         f"| Event-to-object links | {full['e2o']:,} | {safe['e2o']:,} |", "",
-        "The leak-safe variant removes GitHub's `author_association` (a value at extraction), replaces commit events timed by git "
-        "metadata with links from the merge to the final commits (commits of pull requests never merged are only in the full "
-        "variant), keeps only object-to-object relations that hold from the start (the others stay dated in the events), "
-        "drops links that exist only for commits that survived, and the values at extraction of items outside the log. "
-        "`DATA_DICTIONARY.md` §2 lists every difference with its count, and `tables/leaking-fields.csv` lists the fields.", "",
+        "The leak-safe variant removes what the full variant shows before it was known: GitHub's `author_association` (a value "
+        "at extraction), commit events dated by git (a merged pull request is linked to its final commits from its merge "
+        "instead, and the commits of pull requests never merged are only in the full variant), object-to-object relations that "
+        "change over time (they stay dated in the events), links that exist only for commits that survived, and the values at "
+        "extraction of items outside the log. It also numbers events and objects anew in time order. "
+        "`tables/leaking-fields.csv` lists these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.", "",
         "| | |", "|---|---|",
         f"| Time span | {full['first']} to {full['last']} (UTC) |",
-        f"| Observation | GitHub timelines collected {manifest['started_utc'][:16]} to {manifest['finished_utc'][:16]} UTC |",
-        f"| Extraction | {describe_pystackt(extraction_code(manifest))}, with the `get_github_log` options {manifest['options']} |",
+        f"| Observation | GitHub timelines collected {start} to {end[11:] if end[:10] == start[:10] else end} UTC |",
+        f"| Extraction | {describe_pystackt(manifest['pystackt'])}, `get_github_log` with {options} |",
         f"| Export | {describe_pystackt(exported_with)}: each OCEL file is `export_to_ocel2` of the DuckDB file next to it |", "",
         "## Files", "", "| File | Contents |", "|---|---|",
-        f"| `full/{name}.ocel.sqlite`, `leak-safe/{name}.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: in the leak-safe variant these are the git identities of commits and their `committed_by` relations, which the SQLite and DuckDB files hold. |",
+        f"| `full/{name}.ocel.sqlite`, `leak-safe/{name}.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: accounts that only authored items outside the log and, in the leak-safe variant, the git identities of commits (`committed_by`). The SQLite and DuckDB files hold them. |",
         f"| `full/{name}.duckdb`, `leak-safe/{name}.duckdb` | The same logs in PyStack't's Stack't tables (DuckDB), from which the OCEL files were exported (see Export above). |",
         "| `full/promg/` | The full variant as CSV tables with JSON headers, for PromG (event knowledge graphs). |",
         *(["| `leak-safe/split/` | A training and a test log (OCEL 2.0) made from the leak-safe log by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases. `DATA_DICTIONARY.md` explains it. |"] if has_split else []),
@@ -876,7 +876,7 @@ def deposit(out, manifest, n, exported_with):
             "keywords": ["process mining", "object-centric process mining", "OCEL 2.0", "event log", "BPI Challenge", "GitHub",
                          "predictive process monitoring", "data leakage"],
             "source": f"https://github.com/{repo}", "observation_utc": manifest["finished_utc"], "work_items": n,
-            "extraction": {"tool": "PyStack't", "pystackt": extraction_code(manifest), "options": manifest["options"],
+            "extraction": {"tool": "PyStack't", "pystackt": manifest["pystackt"], "options": manifest["options"],
                            "functions": ["get_github_log"]},
             "export": {"tool": "PyStack't", "pystackt": exported_with, "functions": ["export_to_ocel2", "export_to_promg"]},
             "related": ["https://lienbosmans.github.io/pystackt/", "https://www.ocel-standard.org/"],
