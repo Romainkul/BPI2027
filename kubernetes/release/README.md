@@ -6,20 +6,20 @@ Every issue and pull request of the public GitHub repository `kubernetes/enhance
 
 | | `full/` | `leak-safe/` |
 |---|---|---|
-| What it is | PyStack't's output, with `author_history` added | the same log without the fields that show something before it was known |
+| What it is | PyStack't's output, with `author_history` added | the same log with the fields that show something before it was known removed or replaced, apart from a few it keeps and lists |
 | Use it for | discovery, descriptive analysis, further exports with PyStack't | prediction, analyses of what was known when, the training and test logs |
-| Events | 443,332 of 48 types | 429,849 of 47 types |
-| Objects | 13,054 commit, 11,141 external_issue, 7,391 user, 6,513 issue | 11,141 external_issue, 9,431 commit, 7,059 user, 6,513 issue |
-| Event-to-object links | 945,054 | 913,783 |
+| Events | 452,702 of 50 types | 437,951 of 49 types |
+| Objects | 14,276 commit, 11,142 external_issue, 7,621 user, 4,949 pull_request, 1,567 issue | 11,142 external_issue, 9,544 commit, 7,206 user, 4,949 pull_request, 1,567 issue |
+| Event-to-object links | 965,225 | 930,172 |
 
-The leak-safe variant removes what the full variant shows before it was known: GitHub's `author_association` (a value at extraction), commit events dated by git (a merged pull request is linked to its final commits from its merge instead, and the commits of pull requests never merged are only in the full variant), object-to-object relations that change over time (they stay dated in the events), links that exist only for commits that survived, and the values at extraction of items outside the log. It also numbers events and objects anew in time order. `tables/leaking-fields.csv` lists these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.
+The leak-safe variant removes these fields of the full variant, which show something before it was known: GitHub's `author_association` (a value at extraction), commit events dated by git (a merged pull request is linked to its final commits from its merge instead, and the commits of pull requests never merged are only in the full variant), object-to-object relations that change over time (they stay dated in the events), links that exist only for commits that survived, and values at extraction (the title, state, closing and merge times of items outside the log, and the mark on closings that GitHub has no event for). The SHAs in its event attributes are pseudonyms, and it numbers events and objects anew in time order. It keeps a few such fields: closings without an actor, branch updates made before their pull request was opened, the events of a draft issue in a GitHub project before the issue made from it was opened, the account `ghost` that stands for deleted accounts, and the values at extraction of accounts, teams and the items outside the log that identify them. `tables/leaking-fields.csv` lists all these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.
 
 | | |
 |---|---|
 | Time span | 2016-05-02 to 2026-12-04 (UTC) |
-| Observation | GitHub timelines collected 2026-12-04 07:18 to 09:35 UTC |
-| Extraction | PyStack't 0.1.0, commit `f605a26` on branch `extraction-speed-and-richer-events`, `get_github_log` with `only_closed=False` and `push_records=True` |
-| Export | PyStack't 0.1.0, commit `f605a26` on branch `extraction-speed-and-richer-events`: each OCEL file is `export_to_ocel2` of the DuckDB file next to it |
+| Observation | GitHub timelines collected 2026-12-04 22:58 to 2026-12-05 01:36 UTC |
+| Extraction | PyStack't 0.1.0, commit `57e3858` on branch `extraction-speed-and-richer-events`, `get_github_log` with `only_closed=False` and `push_records=True` |
+| Export | PyStack't 0.1.0, commit `57e3858` on branch `extraction-speed-and-richer-events`: each OCEL file is `export_to_ocel2` of the DuckDB file next to it, with its rows then stored in id order |
 
 ## Files
 
@@ -27,12 +27,11 @@ The leak-safe variant removes what the full variant shows before it was known: G
 |---|---|
 | `full/kubernetes.ocel.sqlite`, `leak-safe/kubernetes.ocel.sqlite` | **The event log** (OCEL 2.0 SQLite, with declared keys and one initial row per object), which PM4Py, Ocelot and other OCEL 2.0 tools open. PM4Py's importer leaves out the objects that no event links to, with their object-to-object relations: accounts that only authored items outside the log and, in the leak-safe variant, the git identities of commits (`committed_by`). The SQLite and DuckDB files hold them. |
 | `full/kubernetes.duckdb`, `leak-safe/kubernetes.duckdb` | The same logs in PyStack't's Stack't tables (DuckDB), from which the OCEL files were exported (see Export above). |
-| `full/promg/` | The full variant as CSV tables with JSON headers, for PromG (event knowledge graphs). |
 | `leak-safe/split/` | A training and a test log (OCEL 2.0) made from the leak-safe log by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases. `DATA_DICTIONARY.md` explains it. |
-| `full/tables/`, `leak-safe/tables/` | Tables keyed to the OCEL ids of their variant (the ids differ between the variants): `object-relations-dated.csv` (when each review request, team request and assignment was added or removed, and when each cross-reference was made), `event-objects-dated.csv` (every event-to-object link with its event's time and type), `work-items.csv` (whether each item is an issue or a pull request, as known when it was opened), `bots.csv` (automated accounts, including some that GitHub types as `User`). |
+| `full/tables/`, `leak-safe/tables/` | Tables keyed to the OCEL ids of their variant (the ids differ between the variants): `object-relations-dated.csv` (when each review request, team request and assignment was added or removed, and when each cross-reference was made), `event-objects-dated.csv` (every event-to-object link with its event's time and type), `bots.csv` (automated accounts, including some that GitHub types as `User`). |
 | `tables/leaking-fields.csv` | The fields of the full variant that show something before it was known, and what the leak-safe variant does with them. |
 | `DATA_DICTIONARY.md` | What every file, table, column, object and event type, qualifier and relation means, the two variants, and fields to treat with care. |
-| `examples/` | Loading examples with PM4Py and with Python's `sqlite3`, run on both variants before release. |
+| `examples/` | Loading examples with PM4Py and with Python's `sqlite3`, run on both variants by the build, which fails if one fails. |
 | `deposit.json` | Metadata for the repository deposit. |
 | `SHA256SUMS` | SHA-256 checksums of all files. |
 

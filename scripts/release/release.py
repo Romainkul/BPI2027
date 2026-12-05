@@ -171,7 +171,9 @@ EVENT_GROUPS = [
         "review_requested": "a review was asked of an account or a team",
         "review_request_removed": "a review request was withdrawn",
         "reviewed": "a review was submitted (`review_state`)",
-        "review_dismissed": "a review was dismissed"}),
+        "review_dismissed": "a review was dismissed",
+        "line-commented": "a comment on a line of the pull request's diff (one event per comment, with its author)",
+        "commit-commented": "a comment on a commit of the pull request (one event per comment, with its author)"}),
     ("Triage, assignment and planning", {
         "labeled": "a label was added (`label`)", "unlabeled": "a label was removed (`label`)",
         "assigned": "an account was assigned", "unassigned": "an account was unassigned",
@@ -316,9 +318,9 @@ In both variants:
   In the leak-safe variant a commit object starts at the merge that lists it, and the SHAs in event attributes
   (`commit_id`, `before_sha`, `after_sha`) are pseudonyms (`sha-1`, `sha-2`, ..., numbered in the order in which they
   first appear): equal SHAs have equal pseudonyms, but no pseudonym matches a commit object.
-- GitHub has no event for a few closings. Such a closing is added at the item's closing time, without an actor. It is
-  always the item's last closing, while few of GitHub's own closings lack an actor, so a closing without an actor is
-  nearly always final. Leave such closings out when predicting reopenings.
+- If GitHub has no event for an item's closing, a `closed` event is added at the item's closing time, without an
+  actor, and it is always the item's last closing. Only a few of GitHub's own closings lack an actor, so a closing
+  without an actor can tell that the item is not reopened. Leave such closings out when predicting reopenings.
 - Events in the same second have no reliable order, for example `merged` and `closed`.
 - Event attributes describe the event when it happened. They come from the timeline event itself, except
   `author_association` (a value at extraction), `author_history` (added by the release), `inferred_from` (from the
@@ -328,6 +330,9 @@ In both variants:
   starts, which is the time of the first `pushed` event. Updates count from the branch's creation, so updates made
   before the opening of a pull request are linked to it and show at their time that a pull request will be opened from
   the branch. Both variants keep them as the pull request's own branch work.
+- An issue made from a draft issue in a GitHub project (`converted_from_draft`) is linked to the draft's earlier events
+  in the project, such as its addition (`added_to_project_v2`), which show at their time that an issue will be opened
+  from the draft. Both variants keep them as the issue's own history.
 """
 
 def bots(db, out):
@@ -482,7 +487,7 @@ def split_section(split):
          f"{s['cases_total']:,} pull requests as cases, each from its opening to its last closing "
          f"({s['open_at_end_of_data']:,} still open at the end of data, which are dropped):", "",
          f"1. The longest cases are dropped, at most 5%: of the cutoffs this allows, the one that gives the largest training "
-         f"set. It drops the {s['dropped_long']:,} pull requests ({c['trim']:.1%}) open longer than {c['duration_cutoff_days']} days.",
+         f"set. It drops the {s['dropped_long']:,} pull requests ({s['dropped_long'] / s['cases_total']:.1%}) open longer than {c['duration_cutoff_days']} days.",
          f"2. Cases that start in the last {c['duration_cutoff_days']} days before the end of data ({c['end_of_data'][:10]}), "
          f"from {c['end_window_start'][:10]}, are dropped ({s['dropped_end_window']:,}): which of them will be complete is not certain. "
          f"The pull requests still open at the end of data that started earlier are dropped too ({s['dropped_open']:,}).",
@@ -526,12 +531,12 @@ def split_section(split):
          + "). Objects in both: "
          + (", ".join(f"{v:,} `{k}`" for k, v in s.get("in_both_logs", {}).get("objects", {}).items()) or "none") + ".",
          f"- **Which cases each set holds.** A case of either log closed within {c['duration_cutoff_days']} days, so pull "
-         "requests that stay open longer, often abandoned, are in neither log: results on the split describe pull requests "
+         "requests that stay open longer, most of them never merged, are in neither log: results on the split describe pull requests "
          "that close within that time.", "",
          "**A hidden test set.** Only `train.*` holds nothing after the separation, apart from the values that "
          "`tables/leaking-fields.csv` marks kept: values at extraction of accounts, teams and the items outside the log that "
          "identify them, the account `ghost` (which shows that an account was deleted later), and closings without an actor "
-         "(which show that no reopening followed up to the extraction). Everything else shows the test period or its "
+         "(which can show that no reopening followed up to the extraction). Everything else shows the test period or its "
          "outcomes: `test.*`, `cases.csv` (closing times and durations), `split.json`, and both whole variants and their "
          "`tables/`. A challenge that withholds the test set gives participants `train.*` (with `train.cases.csv`) only. "
          "Test prefixes are cut with `split.py window` at a time, which removes every relation and object row after it (and "
@@ -868,7 +873,8 @@ def readme(out, name, manifest, full, safe, has_split, exported_with):
         "extraction (the title, state, closing and merge times of items outside the log, and the mark on closings that GitHub "
         "has no event for). The SHAs in its event attributes are pseudonyms, and it numbers events and objects anew in time "
         "order. It keeps a few such fields: closings without an actor, branch updates made before their pull request was "
-        "opened, the account `ghost` that stands for deleted accounts, and the values at extraction of accounts, teams and "
+        "opened, the events of a draft issue in a GitHub project before the issue made from it was opened, the account "
+        "`ghost` that stands for deleted accounts, and the values at extraction of accounts, teams and "
         "the items outside the log that identify them. `tables/leaking-fields.csv` "
         "lists all these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.", "",
         "| | |", "|---|---|",

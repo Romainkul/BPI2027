@@ -1,7 +1,7 @@
 {
   "repo": "camunda/camunda-modeler",
   "status": "complete",
-  "started_utc": "2026-12-03T17:26:21.211361+00:00",
+  "started_utc": "2026-12-04T21:39:56.841188+00:00",
   "limit": null,
   "options": {
     "only_closed": false,
@@ -9,32 +9,43 @@
   },
   "pystackt": {
     "version": "0.1.0",
-    "commit": "f605a261613c64edda848bea743a5fdc43031e05",
+    "commit": "57e3858307967e50c89ff4d9e338781883ad7bb6",
     "branch": "extraction-speed-and-richer-events",
     "uncommitted_src_changes_sha256": null
   },
   "duckdb": "1.4.3",
   "last_completed": 25,
   "progress_pct": 99.0,
-  "updated_utc": "2026-12-03T19:30:41.549245+00:00",
+  "updated_utc": "2026-12-04T22:58:02.044391+00:00",
   "summary": {
     "skipped": {},
     "push_records": {
-      "activity_records": 15384,
+      "activity_records": 15386,
       "first_record": "2023-03-07T16:27:19Z",
-      "pull_requests": 2782,
-      "pull_requests_with_updates": 1525,
-      "pushed": 2958,
+      "pull_requests": 2784,
+      "pull_requests_with_updates": 1526,
+      "pushed": 2959,
       "force_push_matched": 2311
+    },
+    "completed_timelines": {
+      "items_checked": 0,
+      "items_completed": [],
+      "events_added": {},
+      "types_at_listing_limit": {},
+      "listed_by_rest_only": {},
+      "events_unavailable": {},
+      "types_unavailable": [],
+      "commits_added": {},
+      "commits_unmatched": {}
     }
   },
-  "capture_seconds": 7471,
-  "finished_utc": "2026-12-03T19:31:02.724807+00:00",
-  "total_seconds": 7481,
-  "items": 6336,
+  "capture_seconds": 4690,
+  "finished_utc": "2026-12-04T22:58:11.524716+00:00",
+  "total_seconds": 4694,
+  "items": 6338,
   "bytes": {
-    "events.duckdb": 34615296,
-    "ocel.sqlite": 38543360,
-    "source.json.gz": 3797826
+    "events.duckdb": 33566720,
+    "ocel.sqlite": 38666240,
+    "source.json.gz": 3810565
   }
 }

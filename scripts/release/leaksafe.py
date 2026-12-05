@@ -46,8 +46,9 @@ Fix 7 is applied last. Before it, `check_commits` checks fix 2 against the full 
 (independent of ids) checks that the content is unchanged, and `ids_out_of_time_order` that ids follow time. Then
 `export_counts` compares each OCEL file with the DuckDB file it was exported from. Titles (dated by their renames),
 review states (as submitted) and branch updates (at GitHub's time) need no fix, because PyStack't records them as they
-were known, and the audit checks that they stay so. Branch updates made before their pull request was opened, and the
-account that GitHub shows for deleted accounts, are kept (LEAKING_FIELDS).
+were known, and the audit checks that they stay so. Branch updates made before their pull request was opened, the
+events of a draft issue in a GitHub project before the issue made from it was opened, and the account that GitHub shows
+for deleted accounts, are kept (LEAKING_FIELDS).
 
 `audit` checks the OCEL files of a release folder (each variant's log and its training and test logs) for these leaks,
 and the DuckDB files for the export copies, `author_association`, `committed` events and SHAs in the columns that only
@@ -113,12 +114,17 @@ LEAKING_FIELDS = [
      "marks a closing that GitHub has no event for, added from the item's state at extraction: always the item's last "
      "closing, so it tells that the item is not reopened", "removed"),
     ("event type closed", "no actor link",
-     "a closing added from the item's state at extraction has no actor, as a few of GitHub's own closings, so a closing "
-     "without an actor is final more often than others", "kept, since the item was closed then (the audit gives the counts)"),
+     "a closing added from the item's state at extraction has no actor and is always the item's last closing, while only "
+     "a few of GitHub's own closings lack an actor, so a closing without an actor can tell that the item is not reopened",
+     "kept, since the item was closed then (the audit gives the counts)"),
     ("event_object", "timeline_event of pushed events before the opening of their pull request",
      "branch updates count from the branch's creation, so an update made before the pull request was opened is linked "
      "to it and shows that a pull request will be opened from the branch",
      "kept: the pull request's own branch work, known once it is opened (the audit gives the counts)"),
+    ("event_object", "timeline_event of events before the opening of an issue made from a draft issue in a GitHub project",
+     "the draft's events in the project, such as its addition (added_to_project_v2), are linked to the issue made from it "
+     "(converted_from_draft) and show at their time that an issue will be opened from the draft",
+     "kept: the issue's own history, known once it is opened (the audit gives the counts)"),
     ("object user", f"the account ghost (id {GHOST_ID})",
      "GitHub shows every deleted account as this one account, so the events of an account deleted later link it from "
      "their time on, which shows the deletion, and their authors' histories are pooled",
@@ -836,13 +842,19 @@ def early_commits(s):
 
 
 def before_opening(s, emap, omap):
-    """On an open OCEL file: {event type: events linked to their item (`timeline_event`) before the item's opening}."""
+    """On an open OCEL file: the events linked to their item (`timeline_event`) before the item's opening, as {(event
+    type, whether the item was made from a draft issue in a GitHub project): events}."""
     items = [omap[t] for t in ITEM_TYPES if t in omap]
     if not items:
         return {}
-    return dict(s.execute(f"""select e.ocel_type, count(*) from event e join ({event_times(emap.values())}) t on t.ocel_id = e.ocel_id
+    drafts = (f"""select eo.ocel_object_id from 'event_{emap["converted_from_draft"]}' d join event_object eo
+                  on eo.ocel_event_id = d.ocel_id and eo.ocel_qualifier = 'timeline_event'"""
+              if "converted_from_draft" in emap else "select null where 0")
+    return {(t, bool(d)): n for t, d, n in s.execute(f"""select e.ocel_type, o.ocel_id in ({drafts}), count(*) from event e
+        join ({event_times(emap.values())}) t on t.ocel_id = e.ocel_id
         join event_object eo on eo.ocel_event_id = e.ocel_id and eo.ocel_qualifier = 'timeline_event'
-        join ({initial_rows(items)}) o on o.ocel_id = eo.ocel_object_id where t.ocel_time < o.ocel_time group by 1 order by 2 desc"""))
+        join ({initial_rows(items)}) o on o.ocel_id = eo.ocel_object_id where t.ocel_time < o.ocel_time
+        group by 1, 2 order by 3 desc""")}
 
 
 def audit_ocel(path):
@@ -883,8 +895,8 @@ def audit_ocel(path):
     if "reviewed" in emap and "review_state" in cols(f"event_{emap['reviewed']}"):
         d = s.execute(f"select count(*) from 'event_{emap['reviewed']}' where review_state = 'dismissed'").fetchone()[0]
         found["review states at extraction (dismissed)"] = f"{d:,} events" if d else ""
-    early = {t: n for t, n in before_opening(s, emap, omap).items() if t != "pushed"}
-    found["events before the opening of their item, other than branch updates"] = ", ".join(f"{t} {n:,}" for t, n in early.items())
+    early = [f"{t} {n:,}" for (t, draft), n in before_opening(s, emap, omap).items() if t != "pushed" and not draft]
+    found["events before the opening of their item, other than branch updates and the events of a draft issue"] = ", ".join(early)
     final, pushes = closings_by_finality(s, emap)
     found["closings whose links tell whether the item will be reopened"] = ", ".join(final)
     found["pushed events while the item was closed"] = f"{pushes:,} events" if pushes else ""
@@ -907,22 +919,25 @@ def actorless_closings(path):
 
 def kept_counts(path):
     """What an OCEL file holds of the fields that LEAKING_FIELDS marks `kept`, apart from the closings without an actor
-    (`actorless_closings`): the branch updates made before their pull request was opened, and the links to the account
-    `ghost`, by qualifier."""
+    (`actorless_closings`): the branch updates made before their pull request was opened, the events of a draft issue
+    before the issue made from it was opened, by type, and the links to the account `ghost`, by qualifier."""
     s = open_ocel(path)
-    early = before_opening(s, type_tables(s, "event"), type_tables(s, "object")).get("pushed", 0)
+    early = before_opening(s, type_tables(s, "event"), type_tables(s, "object"))
     g = sorted(ghosts(s))
     ghost = dict(s.execute(f"""select ocel_qualifier, count(*) from event_object where ocel_object_id in ({", ".join("?" * len(g))})
                               group by 1 order by 2 desc""", g)) if g else {}
     s.close()
-    return {"pushed_before_the_opening": early, "ghost_links": ghost}
+    return {"pushed_before_the_opening": sum(n for (t, _), n in early.items() if t == "pushed"),
+            "draft_events_before_the_opening": {t: n for (t, draft), n in early.items() if draft and t != "pushed"},
+            "ghost_links": ghost}
 
 
 def audit(folder, name):
     """The known leaks in a release folder: every check of `audit_ocel` on each OCEL file, and the export copies,
-    `author_association` and `committed` events in each DuckDB file (see the module's docstring). Returns rows {variant,
-    file, check, result}, with the result `ok`, or for a found leak `labelled` in the full variant (expected and
-    documented) and `LEAK` anywhere else, and notes on the closings without an actor and on `cases.csv`."""
+    `author_association`, `committed` events and SHAs in the columns that only the DuckDB file has, in each DuckDB file
+    (see the module's docstring). Returns rows {variant, file, check, result}, with the result `ok`, or for a found
+    leak `labelled` in the full variant (expected and documented) and `LEAK` anywhere else, and notes on what the
+    leak-safe variant keeps (`actorless_closings`, `kept_counts`) and on `cases.csv`."""
     folder = Path(folder)
     rows = []
 
@@ -962,6 +977,10 @@ def audit(folder, name):
             k = kept_counts(base / f"{name}.ocel.sqlite")
             rows.append({"variant": variant, "file": f"{variant}/{name}.ocel.sqlite", "check": "branch updates before the opening of their pull request",
                          "result": f"note: {k['pushed_before_the_opening']:,} `pushed` events, kept (branch updates count from the branch's creation)"})
+            drafts = k["draft_events_before_the_opening"]
+            rows.append({"variant": variant, "file": f"{variant}/{name}.ocel.sqlite", "check": "events of a draft issue before the opening of the issue made from it",
+                         "result": "note: " + (", ".join(f"{t} {n:,}" for t, n in drafts.items())
+                                               + ", kept (the draft's history in a GitHub project)" if drafts else "none")})
             rows.append({"variant": variant, "file": f"{variant}/{name}.ocel.sqlite", "check": f"links to the account ghost (id {GHOST_ID})",
                          "result": "note: " + (", ".join(f"{t} {n:,}" for t, n in k["ghost_links"].items())
                                                + ", kept without author_history (the account stands for every deleted account)"

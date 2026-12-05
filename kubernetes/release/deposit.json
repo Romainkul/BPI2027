@@ -2,7 +2,7 @@
   "title": "BPI Challenge 2027: object-centric event log of kubernetes/enhancements",
   "version": "release candidate",
   "resource_type": "dataset",
-  "description": "Object-centric event log (OCEL 2.0 and PyStack't's Stack't format) of all issues and pull requests of the public GitHub repository kubernetes/enhancements, in any state, extracted with PyStack't, for the BPI Challenge 2027. Two variants: the full log, and a leak-safe log (with training and test logs) that shows nothing before it was known.",
+  "description": "Object-centric event log (OCEL 2.0 and PyStack't's Stack't format) of all issues and pull requests of the public GitHub repository kubernetes/enhancements, in any state, extracted with PyStack't, for the BPI Challenge 2027. Two variants: the full log, and a leak-safe log (with training and test logs) without the fields that show something before it was known, apart from a few that it keeps and lists.",
   "keywords": [
     "process mining",
     "object-centric process mining",
@@ -14,13 +14,14 @@
     "data leakage"
   ],
   "source": "https://github.com/kubernetes/enhancements",
-  "observation_utc": "2026-12-04T09:35:18.070091+00:00",
-  "work_items": 6513,
+  "observation_utc": "2026-12-05T01:36:14.191553+00:00",
+  "pull_requests": 4949,
+  "issues": 1567,
   "extraction": {
     "tool": "PyStack't",
     "pystackt": {
       "version": "0.1.0",
-      "commit": "f605a261613c64edda848bea743a5fdc43031e05",
+      "commit": "57e3858307967e50c89ff4d9e338781883ad7bb6",
       "branch": "extraction-speed-and-richer-events",
       "uncommitted_src_changes_sha256": null
     },
@@ -36,13 +37,12 @@
     "tool": "PyStack't",
     "pystackt": {
       "version": "0.1.0",
-      "commit": "f605a261613c64edda848bea743a5fdc43031e05",
+      "commit": "57e3858307967e50c89ff4d9e338781883ad7bb6",
       "branch": "extraction-speed-and-richer-events",
       "uncommitted_src_changes_sha256": null
     },
     "functions": [
-      "export_to_ocel2",
-      "export_to_promg"
+      "export_to_ocel2"
     ]
   },
   "related": [

@@ -20,21 +20,21 @@ Submissions follow the workshop's rules: an English report in Springer LNCS or L
 
 | | |
 |---|---|
-| Source | the GitHub timelines of `camunda/camunda-modeler`: every issue and pull request in any state on 3 December 2026, extracted with PyStack't (`get_github_log`, then `export_to_ocel2`), with the updates of pull request branches from GitHub's repository activity list |
-| Work items | 6,336: 3,554 issues and 2,782 pull requests, created 18 September 2015 to 3 December 2026, of which 619 were still open |
-| Events | 130,323 events of 61 types, such as `created`, `labeled`, `assigned`, `commented`, `review_requested`, `reviewed`, `pushed`, `merged`, `closed`, `reopened` and `copilot_work_started` |
+| Source | the GitHub timelines of `camunda/camunda-modeler`: every issue and pull request in any state on 4 December 2026, extracted with PyStack't (`get_github_log`, then `export_to_ocel2`), with the updates of pull request branches from GitHub's repository activity list |
+| Items | 6,338: 3,554 issues and 2,784 pull requests, created 18 September 2015 to 4 December 2026, of which 618 were still open |
+| Events | 130,384 events of 61 types, such as `created`, `labeled`, `assigned`, `commented`, `review_requested`, `reviewed`, `pushed`, `merged`, `closed`, `reopened` and `copilot_work_started` |
 | Event attributes | label names, review outcomes as submitted (`approved`, `changes_requested`, `commented`), the issue or pull request that a cross-reference comes from (also in other repositories), milestone titles, the titles before and after a rename, branch updates, and the author's standing in the repository as of each event (`author_history`) |
-| Objects | 6,336 `issue` (an issue or a pull request), 5,809 `commit` (one per commit, linked to every pull request that contains it), 1,862 `external_issue` (an issue or pull request outside the log that mentions an item of the log), 1,024 `user` (people, bots and AI accounts, and git identities), 3 `team` |
-| Relations | 287,633 event-to-object links, qualified as `actor`, `committer`, `assignee`, `requested_reviewer`, `requested_team`, `created`, `timeline_event` and `source` (the item that made a cross-reference). In the leak-safe variant, a merged pull request is linked to its commits from its `merged` event (`contains`) instead, and the commits of pull requests never merged are only in the full variant. The dated history of review requests, assignments and cross-references, removals included, is in `object-relations-dated.csv` and can also be recovered from the events. |
+| Objects | 5,810 `commit` (one per commit, linked to every pull request that contains it), 3,554 `issue`, 2,784 `pull_request`, 1,868 `external_issue` (an issue or pull request outside the log that mentions an item of the log), 1,026 `user` (people, bots and AI accounts, and git identities), 3 `team` |
+| Relations | 287,769 event-to-object links, qualified as `actor`, `committer`, `assignee`, `requested_reviewer`, `requested_team`, `created`, `timeline_event` and `source` (the item that made a cross-reference). In the leak-safe variant, a merged pull request is linked to its commits from its `merged` event (`contains`) instead, and the commits of pull requests never merged are only in the full variant. The dated history of review requests, assignments and cross-references, removals included, is in `object-relations-dated.csv` and can also be recovered from the events. |
 
 ### Kubernetes enhancements
 
 | | |
 |---|---|
 | Source | the GitHub timelines of `kubernetes/enhancements`: every issue and pull request in any state on 4 December 2026, extracted the same way |
-| Work items | 6,513: 1,565 issues and 4,948 pull requests, created 2 May 2016 to 3 December 2026, of which 432 were still open |
-| Events | 443,332 events of 48 types |
-| Objects | 13,054 `commit` (one per commit, linked to every pull request that contains it), 11,141 `external_issue` (an issue or pull request outside the log that mentions an item of the log), 7,391 `user` (people, bots and AI accounts, and git identities), 6,513 `issue` (an issue or a pull request) |
+| Items | 6,516: 1,567 issues and 4,949 pull requests, created 2 May 2016 to 4 December 2026, of which 435 were still open |
+| Events | 452,702 events of 50 types |
+| Objects | 14,276 `commit` (one per commit, linked to every pull request that contains it), 11,142 `external_issue` (an issue or pull request outside the log that mentions an item of the log), 7,621 `user` (people, bots and AI accounts, and git identities), 4,949 `pull_request`, 1,567 `issue` |
 
 ### Files
 
@@ -42,10 +42,10 @@ Each log comes as one package with the same layout (`modeler.*` for the Camunda 
 
 - `full/` and `leak-safe/` hold the log twice. Each variant is an OCEL 2.0 file (`modeler.ocel.sqlite`, with declared keys and one initial row per object, which PM4Py, Ocelot and other OCEL 2.0 tools open, although PM4Py leaves out the objects that no event links to) and the PyStack't DuckDB file it was exported from (`modeler.duckdb`, with the dated history of requests and assignments, which PyStack't can load and export again).
   - `full/` keeps everything that was extracted, including the fields that show something before it was known (see below). Use it for discovery and description.
-  - `leak-safe/` removes those fields and numbers events and objects in time order, since the full variant's ids follow the extraction item by item and so reveal how much happens to an item. Use it for prediction and for any analysis of what was known when.
-  - Each variant has its own `tables/`, keyed to its own ids. `work-items.csv` tells whether each item is an issue or a pull request, as known at opening. `bots.csv` lists the automated accounts, including a few that GitHub types as `User`. `object-relations-dated.csv` gives when each review request, team request and assignment was added or removed, since OCEL 2.0 keeps these relations without time. `event-objects-dated.csv` lists every event-to-object link with its time.
+  - `leak-safe/` removes or replaces those fields, apart from a few that it keeps and lists, and numbers events and objects in time order, since the full variant's ids follow the extraction item by item and so reveal how much happens to an item. Use it for prediction and for any analysis of what was known when.
+  - Issues and pull requests are objects of two types, `issue` and `pull_request`.
+  - Each variant has its own `tables/`, keyed to its own ids. `bots.csv` lists the automated accounts, including a few that GitHub types as `User`. `object-relations-dated.csv` gives when each review request, team request and assignment was added or removed, since OCEL 2.0 keeps these relations without time. `event-objects-dated.csv` lists every event-to-object link with its time.
 - `leak-safe/split/` holds a training and a test log made from the leak-safe variant by the unbiased split of Weytjens and De Weerdt (2022), with pull requests as cases.
-- `full/promg/` holds the full variant for PromG (event knowledge graphs).
 - `tables/leaking-fields.csv` lists the fields of the full variant that show something before it was known, and what the leak-safe variant does with each.
 - `DATA_DICTIONARY.md`, `README.md` (provenance, reuse, loading examples) and `SHA256SUMS` complete the package.
 
@@ -57,7 +57,7 @@ Each log comes as one package with the same layout (`modeler.*` for the Camunda 
 - **Time.** Timestamps are UTC with one-second precision.
   - 35% of events share their second with another event of the same item, such as `merged` and `closed`, and their order is arbitrary.
   - Commits carry their own dates in the full variant. In 57% of the pull requests with commits, some commits are dated before the pull request was opened. `pushed` events give GitHub's time of each update of a pull request's branch, for the repository's own branches since GitHub's activity list starts (7 March 2023).
-- **Fields that leak.** The full variant keeps them, and the leak-safe variant removes them (`tables/leaking-fields.csv`).
+- **Fields that leak.** The full variant keeps them, and the leak-safe variant removes or replaces them, apart from a few that it keeps (`tables/leaking-fields.csv`).
   - `author_association` is GitHub's value when the data was downloaded, not when the event happened.
   - Commit timestamps come from commits that may have been rewritten after the fact.
   - The OCEL `object_object` table lists every request or assignment ever made, without dates.
@@ -106,8 +106,8 @@ Report average precision, calibration and an uncertainty interval against a prev
 
 Every submission follows these rules:
 
-- **Split.** Use the package's training and test logs (`leak-safe/split/`), made by the unbiased split of Weytjens and De Weerdt (2022). Train on the training log, whose cases all completed before the separation time, 26 September 2025, 09:27 UTC, and which holds nothing after it. Evaluate on the test log, at the prediction moments between the separation time and the start of its end window, 30 October 2026, 15:26 UTC: for task (a), its pull requests still open 48 hours after opening whose 48th hour falls in that period, and for task (b), the review requests made in that period on its pull requests. The test log runs to the end of the data, so that every outcome can be read from it. The split leaves out the pull requests open longer than 34.1 days (the longest 3.5%, most of them abandoned), so the results describe pull requests that close within that time. Random or cross-validated splits are not accepted, because in this log they share people between training and test and raise scores.
-- **Features.** Use only what is known at the moment of prediction, including what is known about other objects at that moment. In the leak-safe variant every value is timed when it became known, apart from account attributes such as the login, which are current values. Cutting it at the moment of prediction therefore keeps what was known then. Do not use the order of events that share a second, or the fields listed under 'Fields that leak'.
+- **Split.** Use the package's training and test logs (`leak-safe/split/`), made by the unbiased split of Weytjens and De Weerdt (2022). Train on the training log, whose cases all completed before the separation time, 26 September 2025, 13:30 UTC, and which holds nothing after it apart from the values that `tables/leaking-fields.csv` marks kept. Evaluate on the test log, at the prediction moments between the separation time and the start of its end window, 30 October 2026, 21:04 UTC: for task (a), its pull requests still open 48 hours after opening whose 48th hour falls in that period, and for task (b), the review requests made in that period on its pull requests. The test log runs to the end of the data, so that every outcome can be read from it. The split leaves out the pull requests open longer than 35.0 days (the longest 3.4%, most of them never merged), so the results describe pull requests that close within that time. Random or cross-validated splits are not accepted, because in this log they share people between training and test and raise scores.
+- **Features.** Use only what is known at the moment of prediction, including what is known about other objects at that moment. In the leak-safe variant every value is timed when it became known, apart from account attributes such as the login, which are current values, and the few other values that `tables/leaking-fields.csv` marks as kept: branch updates made before a pull request was opened, the events of a draft issue in a GitHub project before the issue made from it was opened, the account `ghost` that stands for deleted accounts, and closings without an actor, which include the closings added from an item's state at extraction, always final. Cutting it at the moment of prediction therefore keeps what was known then. Do not use the order of events that share a second, or the fields listed under 'Fields that leak'.
 - **Results.** Report results separately for 2025 and 2026, because the way reviews are requested changed in 2026.
 - **Labels.** The label 'closed without merge' includes pull requests that a newer one replaced, for example dependency-bot updates. Keep the label as defined, and analyse these subtypes in addition if you wish.
 
