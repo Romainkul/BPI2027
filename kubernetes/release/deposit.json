@@ -2,7 +2,7 @@
   "title": "BPI Challenge 2027: object-centric event log of kubernetes/enhancements",
   "version": "release candidate",
   "resource_type": "dataset",
-  "description": "Object-centric event log (OCEL 2.0 and PyStack't's Stack't format) of all issues and pull requests of the public GitHub repository kubernetes/enhancements, in any state, extracted with PyStack't, for the BPI Challenge 2027. Two variants: the full log, and a leak-safe log (with training and test logs) without the fields that show something before it was known, apart from a few that it keeps and lists.",
+  "description": "Object-centric event log (OCEL 2.0 and PyStack't's Stack't format) of all issues and pull requests of the public GitHub repository kubernetes/enhancements, in any state, extracted with PyStack't, for the BPI Challenge 2027. Two variants: the full log, and a leak-safe log (with training and test logs) without the fields that show something before it was known, apart from two kinds of values that it keeps and lists.",
   "keywords": [
     "process mining",
     "object-centric process mining",

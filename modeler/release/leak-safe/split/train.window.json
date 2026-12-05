@@ -5,12 +5,17 @@
   },
   "cases": 2113,
   "cut": {
-    "event": 95426,
-    "object": 10749,
-    "event_object": 208191,
-    "object_object": 8525
+    "event": 93711,
+    "object": 10728,
+    "event_object": 204408,
+    "object_object": 8515
   },
-  "commits_timed_at_their_first_link_in_the_cut": 0,
+  "objects_timed_at_their_first_link_in_the_cut": {
+    "pull_request": 18,
+    "user": 11,
+    "external_issue": 2
+  },
+  "attribute_changes_folded_into_the_first_link": 8,
   "other_pull_requests": 19,
   "cross_references_on_other_pull_requests": 10,
   "checks": {
@@ -19,13 +24,14 @@
     "events_of_other_pull_requests_are_cross_references_with_a_case": true,
     "no_object_row_at_or_after_end": true,
     "o2o_rows_equal_relations_active_in_window": true,
-    "no_commit_timed_before_its_first_link": true,
+    "no_object_timed_before_its_first_link": true,
+    "no_case_retimed": true,
     "ids_and_stored_order_follow_time": true,
     "foreign_key_violations": 0,
     "integrity": "ok",
     "every_dated_relation_between_objects_of_the_cut": true
   },
-  "sha_pseudonyms": 11732,
-  "dated_relation_rows": 23591,
+  "sha_pseudonyms": 11298,
+  "dated_relation_rows": 23215,
   "dated_rows_with_target_outside_cut": 0
 }

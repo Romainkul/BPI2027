@@ -168,7 +168,8 @@
       "events_of_other_pull_requests_are_cross_references_with_a_case": true,
       "no_object_row_at_or_after_end": true,
       "o2o_rows_equal_relations_active_in_window": true,
-      "no_commit_timed_before_its_first_link": true,
+      "no_object_timed_before_its_first_link": true,
+      "no_case_retimed": true,
       "ids_and_stored_order_follow_time": true,
       "foreign_key_violations": 0,
       "integrity": "ok",
@@ -180,7 +181,8 @@
       "events_of_other_pull_requests_are_cross_references_with_a_case": true,
       "no_object_row_at_or_after_end": true,
       "o2o_rows_equal_relations_active_in_window": true,
-      "no_commit_timed_before_its_first_link": true,
+      "no_object_timed_before_its_first_link": true,
+      "no_case_retimed": true,
       "ids_and_stored_order_follow_time": true,
       "foreign_key_violations": 0,
       "integrity": "ok",
@@ -193,13 +195,18 @@
       "end": "2025-09-26 13:30:29"
     },
     "cut": {
-      "event": 95426,
-      "object": 10749,
-      "event_object": 208191,
-      "object_object": 8525
+      "event": 93711,
+      "object": 10728,
+      "event_object": 204408,
+      "object_object": 8515
     },
-    "dated_relation_rows": 23591,
-    "commits_timed_at_their_first_link_in_the_cut": 0,
+    "dated_relation_rows": 23215,
+    "objects_timed_at_their_first_link_in_the_cut": {
+      "pull_request": 18,
+      "user": 11,
+      "external_issue": 2
+    },
+    "attribute_changes_folded_into_the_first_link": 8,
     "schema_pruned": {
       "event_types": [
         "added_to_stack",
@@ -220,7 +227,7 @@
     },
     "other_pull_requests": 19,
     "cross_references_on_other_pull_requests": 10,
-    "sha_pseudonyms": 11732
+    "sha_pseudonyms": 11298
   },
   "test_log": {
     "window": {
@@ -228,13 +235,19 @@
       "end": "2026-12-04 20:58:03"
     },
     "cut": {
-      "event": 83795,
-      "object": 7654,
-      "event_object": 178063,
-      "object_object": 5030
+      "event": 82715,
+      "object": 7633,
+      "event_object": 175809,
+      "object_object": 5020
     },
-    "dated_relation_rows": 15214,
-    "commits_timed_at_their_first_link_in_the_cut": 0,
+    "dated_relation_rows": 15097,
+    "objects_timed_at_their_first_link_in_the_cut": {
+      "user": 49,
+      "pull_request": 17,
+      "external_issue": 5,
+      "team": 3
+    },
+    "attribute_changes_folded_into_the_first_link": 1,
     "schema_pruned": {
       "event_types": [],
       "object_types": [],
@@ -244,37 +257,37 @@
     },
     "other_pull_requests": 17,
     "cross_references_on_other_pull_requests": 18,
-    "sha_pseudonyms": 11849
+    "sha_pseudonyms": 11556
   },
   "in_both_logs": {
-    "events": 59359,
+    "events": 59020,
     "event_types": {
-      "labeled": 13511,
-      "commented": 9454,
-      "referenced": 7617,
-      "unlabeled": 7060,
-      "cross-referenced": 3137,
-      "created": 3100,
-      "closed": 2828,
-      "subscribed": 2632,
-      "assigned": 2590,
-      "mentioned": 2507,
-      "milestoned": 2488,
-      "unassigned": 875,
-      "demilestoned": 808,
-      "renamed": 502,
-      "reopened": 159,
+      "labeled": 13458,
+      "commented": 9391,
+      "referenced": 7593,
+      "unlabeled": 7034,
+      "cross-referenced": 3121,
+      "created": 3082,
+      "closed": 2817,
+      "subscribed": 2613,
+      "assigned": 2513,
+      "mentioned": 2498,
+      "milestoned": 2484,
+      "unassigned": 865,
+      "demilestoned": 806,
+      "renamed": 498,
+      "reopened": 158,
       "marked_as_duplicate": 16,
       "unsubscribed": 14,
-      "issue_type_added": 14,
+      "issue_type_added": 13,
       "transferred": 8,
       "locked": 6,
       "connected": 5,
       "parent_issue_added": 5,
-      "pinned": 4,
       "sub_issue_added": 4,
       "issue_type_changed": 4,
       "comment_deleted": 3,
+      "pinned": 3,
       "unpinned": 3,
       "unlocked": 1,
       "unmarked_as_duplicate": 1,
@@ -283,9 +296,9 @@
       "issue_type_removed": 1
     },
     "objects": {
-      "issue": 3100,
-      "external_issue": 1309,
-      "user": 743,
+      "issue": 3090,
+      "external_issue": 1304,
+      "user": 737,
       "pull_request": 4,
       "team": 3
     }

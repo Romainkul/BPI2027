@@ -17,30 +17,34 @@ Contents: 1 Files · 2 The two variants · 3 Identifiers · 4 OCEL 2.0 tables ·
 
 ## 2. The two variants
 
-The package holds the log twice, each time as a DuckDB file in PyStack't's Stack't format (it can be loaded and exported again with PyStack't) and as an OCEL 2.0 file exported from it by PyStack't. The leak-safe variant has fewer events, objects (no commits of pull requests never merged), links and relations, and other ids (below). To relate the two, use the objects' own keys (`number`, `sha`, `id`, `url`).
+The package holds the log twice, each time as a DuckDB file in PyStack't's Stack't format (it can be loaded and exported again with PyStack't) and as an OCEL 2.0 file exported from it by PyStack't. The leak-safe variant has fewer events, objects (no commits of pull requests never merged, no account `ghost` and nothing it created), links and relations, other times for objects, and other ids (below). To relate the two, use the objects' own keys (`number`, `sha`, `id`, `url`).
 
 - **`full/`** is PyStack't's output, with one added event attribute, `author_history`. It keeps everything, including fields that show something before it was known (`tables/leaking-fields.csv`, and the last section). Use it for discovery, descriptive analysis and further exports.
-- **`leak-safe/`** removes or replaces these fields, so that a model or a time-based analysis cannot use the future through them. It keeps a few, which `tables/leaking-fields.csv` marks `kept` with the reason. Use it for prediction and any analysis of what was known when. The training and test logs are made from it.
+- **`leak-safe/`** removes or replaces these fields, so that a model or a time-based analysis cannot use the future through them. It keeps two kinds of values, the account and team values and the events without an actor, which `tables/leaking-fields.csv` marks `kept` with the reason. Use it for prediction and any analysis of what was known when. The training and test logs are made from it.
 
 | | `full/` | `leak-safe/` |
 |---|---|---|
-| Events | 130,384 of 61 types | 124,389 of 60 types |
-| Objects | 15,045 | 13,620 |
-| Event-to-object links | 287,769 | 271,492 |
-| Object-to-object relations in the OCEL file (undated) | 24,904: `assignee`, `created`, `referenced_by`, `requested_reviewer`, `requested_team` | 12,644: `committed_by`, `created` |
-| Dated object-to-object rows in the DuckDB file | 27,547 | 12,644 |
+| Events | 130,384 of 61 types | 121,773 of 60 types |
+| Objects | 15,045 | 13,599 |
+| Event-to-object links | 287,769 | 265,900 |
+| Object-to-object relations in the OCEL file (undated) | 24,904: `assignee`, `created`, `referenced_by`, `requested_reviewer`, `requested_team` | 12,628: `committed_by`, `created` |
+| Dated object-to-object rows in the DuckDB file | 27,547 | 12,628 |
 
 What the leak-safe variant changes:
 
 | Field | Change |
 |---|---|
-| `author_association` | 25,926 values removed, while `author_history` stays in both |
-| Commits | 5,995 `committed` events removed. In their place, 4,444 `contains` links on the `merged` events, 4,438 `committed_by` relations and 4,438 commit objects timed at the earliest merge that lists them, with `committer_date`. 1,372 commits of the 448 pull requests never merged are left out: a closing can be followed by a reopening, and a commit list shown only at the last closing would tell which closings are final |
+| `author_association` | 25,926 values removed, while `author_history` stays, computed from the earlier events that the leak-safe variant keeps |
+| Commits | 5,995 `committed` events removed. In their place, 4,444 `contains` links on the `merged` events, 4,438 `committed_by` relations and 4,438 commit objects that start at the earliest merge that lists them, with `committer_date`. 1,372 commits of the 448 pull requests never merged are left out: a closing can be followed by a reopening, and a commit list shown only at the last closing would tell which closings are final |
 | Relations that change over time | removed from the object-to-object tables (dated rows of the DuckDB file): `assignee` 5,655, `referenced_by` 7,134, `requested_reviewer` 4,807, `requested_team` 1,745. Their dated history is in the events and in `leak-safe/tables/object-relations-dated.csv` |
-| Links that exist only if a commit survived | `commit` 1,500, `head` 1,236 removed |
-| SHAs in event attributes | 32,297 values (`commit_id`, `before_sha`, `after_sha`) of 17,455 SHAs replaced by pseudonyms (`sha-1`, `sha-2`, ..., in the order in which they first appear), which keep equal SHAs equal but match no commit object |
-| Values at extraction | `external_issue.title` 1,868, `external_issue.state` 1,868, `external_issue.closed_at` 1,760, `external_issue.merged_at` 1,224, `closed.inferred_from` 2 removed |
-| Ids | all 585,287 rows numbered anew in time order (events by time, objects by the time of their initial row), and every table stored in that order (in the DuckDB and the OCEL file). In the full variant the ids follow the extraction, item by item, so that an item's ids form one block whose size reflects its whole history. |
+| Links that exist only if a commit survived | `commit` 1,497, `head` 391 removed |
+| SHAs in event attributes | 28,294 values (`commit_id`, `before_sha`, `after_sha`) of 16,666 SHAs replaced by pseudonyms (`sha-1`, `sha-2`, ..., in the order in which they first appear), which keep equal SHAs equal but match no commit object |
+| Values at extraction | `external_issue.title` 1,866, `external_issue.state` 1,866, `external_issue.closed_at` 1,758, `external_issue.merged_at` 1,224, `closed.inferred_from` 2 removed |
+| Events before the opening of an item they link | `pushed` 1,987, `labeled` 11, `created` 10, `commented` 9, `subscribed` 8, `cross-referenced` 4, `mentioned` 4, `assigned` 2, `closed` 1, `issue_type_added` 1, `pinned` 1, `renamed` 1, `unlabeled` 1 removed: branch updates made before their pull request was opened, the events of a draft issue before the issue made from it was opened, and the events of a transferred item and its cross-references before the transfer |
+| Deleted accounts (`ghost`) | 576 events removed (`assigned` 338, `commented` 58, `labeled` 47, `referenced` 28, `unlabeled` 27, `cross-referenced` 17, `subscribed` 12, `unassigned` 12, `closed` 11, `created` 10, `mentioned` 6, `milestoned` 4, `renamed` 3, `demilestoned` 2, `reopened` 1): those that link the account `ghost` or an object it created, and the other events of the assignments and review requests these start or end. Objects removed: `issue` 10, `external_issue` 2, `user` 1 |
+| Objects that nothing links any more | `commit` 1,372, `user` 57, `external_issue` 4 removed, with 4 relations: the commits above that no merge lists, and the accounts, git identities and items outside the log that only removed events, commits or items linked |
+| Object times | every object starts at its first link, with the value that each attribute has then: `commit` 4,438, `external_issue` 1,317, `user` 920, `issue` 10, `team` 3 moved there (1 earlier attribute value left out), and 1,327 relations moved to the later of their objects' first links. Every account has `created_at`, its creation date (919, empty for 49: git identities and accounts whose date GitHub does not give) |
+| Ids | all 569,793 rows numbered anew in time order (events by time, ties by a hash of their item's key, objects by the time of their initial row), and every table stored in that order (in the DuckDB and the OCEL file). In the full variant the ids follow the extraction, item by item, so that an item's ids form one block whose size reflects its whole history. |
 | Export | in both variants, the OCEL file is `pystackt.export_to_ocel2` of the DuckDB file next to it, with the PyStack't revision named in the README, and its rows then stored in id order (a new export holds the same rows, not necessarily in that order) |
 
 ## 3. Identifiers
@@ -73,13 +77,13 @@ What the leak-safe variant changes:
 | Type | Objects | What one object is | `ocel_time` of its row |
 |---|---:|---|---|
 | `commit` (`object_commit`) | 5,810 | A commit in the final commit list of one or more pull requests, one object per SHA. The leak-safe variant keeps the commits of merged pull requests only. | in the full variant the committer date from the commit's metadata, which can predate the push, and in the leak-safe variant the earliest merge that brought it in |
-| `issue` (`object_issue`) | 3,554 | An issue of the repository, in any state. Issues and pull requests share one sequence of numbers. | opening time (equals the time of its `created` event) |
-| `pull_request` (`object_pull_request`) | 2,784 | A pull request of the repository, in any state. GitHub's REST API gives a pull request as an issue with a `pull_request` field, so the two share one sequence of numbers. | opening time (equals the time of its `created` event) |
-| `external_issue` (`object_external_issue`) | 1,868 | An issue or pull request outside the log (in another repository, or one of this repository that is not in the log) that mentions an item of the log (GitHub cross-reference). Only the referencing side is in the log, not its own timeline. | its opening time (`opened_at`) |
-| `user` (`object_user`) | 1,026 | Either a GitHub account (key `user:<id>`: a person, a bot or an organisation, attribute `type`) or a git identity that committed a commit (key `committer:<name>`, see below). | the account creation date for a GitHub account, with current attribute values, and 1970-01-01 for a git identity |
-| `team` (`object_team`) | 3 | A GitHub team of the repository's organisation that was asked to review. | not known: 1970-01-01 |
+| `issue` (`object_issue`) | 3,554 | An issue of the repository, in any state. Issues and pull requests share one sequence of numbers. | opening time (equals the time of its `created` event), and in the leak-safe variant, for an issue transferred from another repository, the transfer |
+| `pull_request` (`object_pull_request`) | 2,784 | A pull request of the repository, in any state. GitHub's REST API gives a pull request as an issue with a `pull_request` field, so the two share one sequence of numbers. | opening time (equals the time of its `created` event), and in the training and test logs, for a pull request outside the cases, its first link there |
+| `external_issue` (`object_external_issue`) | 1,868 | An issue or pull request outside the log (in another repository, or one of this repository that is not in the log) that mentions an item of the log (GitHub cross-reference). Only the referencing side is in the log, not its own timeline. | in the full variant its opening time (`opened_at`), and in the leak-safe variant its first link |
+| `user` (`object_user`) | 1,026 | Either a GitHub account (key `user:<id>`: a person, a bot or an organisation, attribute `type`) or a git identity that committed a commit (key `committer:<name>`, see below). | in the full variant the account creation date for a GitHub account, with current attribute values, and 1970-01-01 for a git identity, and in the leak-safe variant its first link (the creation date is the attribute `created_at`) |
+| `team` (`object_team`) | 3 | A GitHub team of the repository's organisation that was asked to review. | in the full variant not known (1970-01-01), and in the leak-safe variant its first link |
 
-- 101 `user` objects (94 distinct names) are git identities, not GitHub accounts: PyStack't makes one per committer e-mail found in commit metadata (the e-mail is not stored) and links them only through `committer` (full) or `committed_by` (leak-safe). They have no attributes, so their OCEL row has time 1970-01-01 and empty values. The same person usually also has a `user:<id>` object, and the two are not linked. `committer:GitHub` (1,060 commits) is GitHub's own identity for commits made in the web interface (for example applied review suggestions or merges with the button 'Update branch').
+- 101 `user` objects (94 distinct names) are git identities, not GitHub accounts: PyStack't makes one per committer e-mail found in commit metadata (the e-mail is not stored) and links them only through `committer` (full) or `committed_by` (leak-safe). In the full variant they have no attributes, so their OCEL row has time 1970-01-01 and empty values. In the leak-safe variant their row is timed at the first merge of one of their commits, with an empty `created_at`. The same person usually also has a `user:<id>` object, and the two are not linked. `committer:GitHub` (1,060 commits) is GitHub's own identity for commits made in the web interface (for example applied review suggestions or merges with the button 'Update branch').
 - 2 GitHub accounts with different ids share the login `Copilot`: use `id` to tell accounts apart.
 - 103 commits belong to more than one pull request (one object with several `committed` events, and in the leak-safe variant, one `contains` link per merged pull request).
 
@@ -115,6 +119,7 @@ Object attributes:
 | `user` | `type` | varchar | 925 | 3 | `User`, `Bot` or `Organization` (`tables/bots.csv` in each variant also flags automation accounts typed `User`) |
 | `user` | `url` | varchar | 925 | 925 | web address of the account |
 | `commit` | `committer_date` | timestamp | leak-safe only | | leak-safe variant: the commit's git committer date (the earliest over its pull requests), which the full variant gives its `committed` event |
+| `user` | `created_at` | timestamp | leak-safe only | | leak-safe variant: the account's creation date, which the full variant gives as the time of the account's row (empty for git identities and for accounts whose date GitHub does not give) |
 
 ## 6. Event types
 
@@ -190,7 +195,7 @@ Every event links to its item (`timeline_event`) and, where GitHub names one, to
 |---|---|---:|---|---|---|---|
 | `committed` | full variant: a commit of the pull request's final commit list (timed by the commit's metadata, which can predate the push) | 5,995 | 2016-03-29 | 2026-12-04 | `timeline_event`→`pull_request` 5,995, `timeline_event`→`commit` 5,995, `committer`→`user` 5,995 | none |
 | `head_ref_force_pushed` | the pull request's branch was force-pushed | 4,164 | 2018-04-05 | 2026-12-03 | `timeline_event`→`pull_request` 4,164, `actor`→`user` 4,164 | `after_sha`, `before_sha`, `commit_id` |
-| `pushed` | the pull request's branch was updated, at GitHub's time, from the repository activity list (branches of the repository itself, from the date the list starts). Updates count from the branch's creation, so some come before the pull request was opened, and updates made after it closed are left out. A force-push that the timeline already has stays `head_ref_force_pushed` | 2,959 | 2023-03-07 | 2026-12-04 | `timeline_event`→`pull_request` 2,959, `actor`→`user` 2,959, `head`→`commit` 1,236 | `after_sha`, `before_sha`, `branch`, `push_type` |
+| `pushed` | the pull request's branch was updated, at GitHub's time, from the repository activity list (branches of the repository itself, from the date the list starts). Updates count from the branch's creation, so some come before the pull request was opened (the leak-safe variant leaves these out), and updates made after it closed are left out. A force-push that the timeline already has stays `head_ref_force_pushed` | 2,959 | 2023-03-07 | 2026-12-04 | `timeline_event`→`pull_request` 2,959, `actor`→`user` 2,959, `head`→`commit` 1,236 | `after_sha`, `before_sha`, `branch`, `push_type` |
 | `head_ref_deleted` | the pull request's branch was deleted | 2,581 | 2016-06-14 | 2026-12-04 | `timeline_event`→`pull_request` 2,581, `actor`→`user` 2,581 | none |
 | `base_ref_changed` | the target branch was changed | 282 | 2018-10-12 | 2026-12-01 | `timeline_event`→`pull_request` 282, `actor`→`user` 282 | none |
 | `base_ref_force_pushed` | the target branch was force-pushed | 154 | 2018-01-31 | 2026-12-03 | `timeline_event`→`pull_request` 154, `actor`→`user` 154 | `commit_id` |
@@ -286,7 +291,7 @@ Event attributes describe the event when it happened. They are read from the tim
 
 PyStack't also declares `author_association` for 58 event types where GitHub gives no value, and their OCEL tables have no such column.
 
-**`author_history`** (added by the release to both variants, in the DuckDB and the OCEL file) is the author's standing in the repository as of the event, from earlier events of the log only: `maintainer` (acted on someone else's item with triage or write access before), `contributor` (authored a pull request merged before), `returning` (opened an issue or pull request before), `first-time`. Unlike `author_association` it shows nothing of later events. Events of the account `ghost`, which stands for every deleted account, have none. Values on `created`, `commented` and `reviewed`: maintainer 21,119, returning 2,058, first-time 1,669, contributor 1,049, None 31.
+**`author_history`** (added by the release to both variants, in the DuckDB and the OCEL file) is the author's standing in the repository as of the event, from earlier events of the variant's log only, so that it differs between the variants where the leak-safe variant removes events: `maintainer` (acted on someone else's item with triage or write access before), `contributor` (authored a pull request merged before), `returning` (opened an issue or pull request before), `first-time`. Unlike `author_association` it shows nothing of later events. Events of the account `ghost`, which stands for every deleted account, have none. Values on `created`, `commented` and `reviewed`: maintainer 21,119, returning 2,058, first-time 1,669, contributor 1,049, None 31.
 
 ## 10. Companion CSV files
 
@@ -343,17 +348,17 @@ The test log runs to the end of data, so that every label can be computed. As in
 
 Each log keeps only its own period and its own cases:
 
-- **Events.** The training log holds the events before the separation (95,426), the test log those up to the end of data (83,795). Both hold the events linked to one of their cases, and the events of issues linked to no other pull request.
-- **Event-to-object links** go with their events (208,191 and 178,063).
-- **Object-to-object relations** are those of the leak-safe log, which hold from the start (`created`, `committed_by`), kept when their source is one of the log's cases, one of their commits or one of its issues (8,525 and 5,030). A pull request outside the cases appears only in cross-references between it and a case: as the `source` of a case's `cross-referenced` event, or as the item (`timeline_event`) of a `cross-referenced` event whose source is a case (training log: 10, test log: 18). It has none of its other events and relations, so take the cases from `train.cases.csv`, not from the pull requests of the log. The dated history of every relation of its cases and issues up to its end, requests and assignments included, is in `<log>.object-relations-dated.csv` (23,591 and 15,214 rows).
-- **Objects** are those the kept links reach (10,749 and 7,654), with their attribute values up to the log's end.
-- **Commits** are timed at the earliest merge in the log that lists them. In the leak-safe log that merge can be of an item the split leaves out (a dropped case, or a training case for the test log), which the log does not show. Such a commit is timed at its first link in the log instead: 0 in the training log and 0 in the test log.
+- **Events.** The training log holds the events before the separation (93,711), the test log those up to the end of data (82,715). Both hold the events linked to one of their cases, and the events of issues linked to no other pull request.
+- **Event-to-object links** go with their events (204,408 and 175,809).
+- **Object-to-object relations** are those of the leak-safe log, which hold from the start (`created`, `committed_by`), kept when their source is one of the log's cases, one of their commits or one of its issues (8,515 and 5,020). A pull request outside the cases appears only in cross-references between it and a case: as the `source` of a case's `cross-referenced` event, or as the item (`timeline_event`) of a `cross-referenced` event whose source is a case (training log: 10, test log: 18). It has none of its other events and relations, so take the cases from `train.cases.csv`, not from the pull requests of the log. The dated history of every relation of its cases and issues up to its end, requests and assignments included, is in `<log>.object-relations-dated.csv` (23,215 and 15,097 rows).
+- **Objects** are those the kept links reach (10,728 and 7,633), with their attribute values up to the log's end.
+- **Object times.** Every object of the leak-safe log starts at its first link there, which can be an event of an item the split leaves out (a dropped case, or a training case for the test log): a commit merged first in another pull request, or an account active first in another item. A pull request outside the cases starts at its opening, while the log keeps only its cross-references with a case. Each log times every such object at its first link in the log instead, with the value that each attribute has then, and no dated relation before its two objects (training log: 18 `pull_request`, 11 `user`, 2 `external_issue`, test log: 49 `user`, 17 `pull_request`, 5 `external_issue`, 3 `team`).
 - **Ids.** Each log numbers its objects anew from 1, by the time of their initial row, then its events, by time, and its SHA pseudonyms in the order of their first value, so that neither says anything of the rows it leaves out. `cases.csv` gives the ids of the leak-safe log, and `train.cases.csv` and `test.cases.csv` those of each log. A log cut with `split.py window` has ids of its own too, so match its cases to `cases.csv` by `number`.
 - **Checks.** split.json holds the checks of both cuts and of the two sets against the DuckDB file. The build of the package fails unless these pass, and unless the leak audit and PM4Py's OCEL 2.0 checks pass on both logs and both variants.
-- **In both logs** (with other ids in each). The events of issues before the separation are in both logs, since both logs start at the beginning of the data, and so is an event that links a training case and a test case, with the objects these reach (`labeled` 13,511, `commented` 9,454, `referenced` 7,617, `unlabeled` 7,060, `cross-referenced` 3,137, `created` 3,100, `closed` 2,828, `subscribed` 2,632, `assigned` 2,590, `mentioned` 2,507, `milestoned` 2,488, `unassigned` 875, `demilestoned` 808, `renamed` 502, `reopened` 159, `marked_as_duplicate` 16, `unsubscribed` 14, `issue_type_added` 14, `transferred` 8, `locked` 6, `connected` 5, `parent_issue_added` 5, `pinned` 4, `sub_issue_added` 4, `issue_type_changed` 4, `comment_deleted` 3, `unpinned` 3, `unlocked` 1, `unmarked_as_duplicate` 1, `added_to_project_v2` 1, `removed_from_project_v2` 1, `issue_type_removed` 1). Objects in both: 3,100 `issue`, 1,309 `external_issue`, 743 `user`, 4 `pull_request`, 3 `team`.
+- **In both logs** (with other ids in each). The events of issues before the separation are in both logs, since both logs start at the beginning of the data, and so is an event that links a training case and a test case, with the objects these reach (`labeled` 13,458, `commented` 9,391, `referenced` 7,593, `unlabeled` 7,034, `cross-referenced` 3,121, `created` 3,082, `closed` 2,817, `subscribed` 2,613, `assigned` 2,513, `mentioned` 2,498, `milestoned` 2,484, `unassigned` 865, `demilestoned` 806, `renamed` 498, `reopened` 158, `marked_as_duplicate` 16, `unsubscribed` 14, `issue_type_added` 13, `transferred` 8, `locked` 6, `connected` 5, `parent_issue_added` 5, `sub_issue_added` 4, `issue_type_changed` 4, `comment_deleted` 3, `pinned` 3, `unpinned` 3, `unlocked` 1, `unmarked_as_duplicate` 1, `added_to_project_v2` 1, `removed_from_project_v2` 1, `issue_type_removed` 1). Objects in both: 3,090 `issue`, 1,304 `external_issue`, 737 `user`, 4 `pull_request`, 3 `team`.
 - **Which cases each set holds.** A case of either log closed within 35.0 days, so pull requests that stay open longer, most of them never merged, are in neither log: results on the split describe pull requests that close within that time.
 
-**A hidden test set.** Only `train.*` holds nothing after the separation, apart from the values that `tables/leaking-fields.csv` marks kept: values at extraction of accounts, teams and the items outside the log that identify them, the account `ghost` (which shows that an account was deleted later), and closings without an actor (which can show that no reopening followed up to the extraction). Everything else shows the test period or its outcomes: `test.*`, `cases.csv` (closing times and durations), `split.json`, and both whole variants and their `tables/`. A challenge that withholds the test set gives participants `train.*` (with `train.cases.csv`) only. Test prefixes are cut with `split.py window` at a time, which removes every relation and object row after it (and gives ids of its own, so cases are matched by `number`). A per-case prefix that only deletes events would leave commit objects and `committed_by` rows that start at the merge.
+**A hidden test set.** Only `train.*` holds nothing after the separation, apart from the values that `tables/leaking-fields.csv` marks kept: values at extraction of accounts, teams and the items outside the log that identify them, and events without an actor (a closing without one can show that no reopening followed up to the extraction). Everything else shows the test period or its outcomes: `test.*`, `cases.csv` (closing times and durations), `split.json`, and both whole variants and their `tables/`. A challenge that withholds the test set gives participants `train.*` (with `train.cases.csv`) only. Test prefixes are cut with `split.py window` at a time, which removes every relation and object row after it (and gives ids of its own, so cases are matched by `number`). A per-case prefix that only deletes events would leave objects and relations that start after it, such as commits, which start at their merge.
 
 | File | Holds |
 |---|---|
@@ -398,12 +403,12 @@ Each log keeps only its own period and its own cases:
 ## 13. Fields to treat with care
 
 The full variant keeps fields that show something before it was known. `tables/leaking-fields.csv` lists them with what
-the leak-safe variant does with each: it removes or replaces them, apart from a few that it keeps (the last items
-below). In the full variant:
+the leak-safe variant does with each: it removes or replaces them, apart from the account and team values and the
+events without an actor, which both variants keep (see 'In both variants'). In the full variant:
 
 - `author_association` (on `created`, `commented`, `reviewed`, `line-commented` and `commit-commented`) is GitHub's
-  value at extraction time, not at the event: a newcomer whose pull request was merged shows `CONTRIBUTOR` on it. Use `author_history`, computed as of the event, which
-  both variants hold.
+  value at extraction time, not at the event: a newcomer whose pull request was merged shows `CONTRIBUTOR` on it. Use
+  `author_history`, computed as of the event, which both variants hold.
 - `committed` events are timed by commit metadata. A commit can be dated before the push that brought it, and later
   rebases and force-pushes rewrite commits, so a pull request shows its final commits from the start. `pushed` events
   give GitHub's time of every update of the branch.
@@ -420,31 +425,40 @@ below). In the full variant:
 - The `title`, `state`, `closed_at` and `merged_at` of `external_issue` objects are values at extraction.
 - `inferred_from` marks a `closed` event that GitHub has no event for, added from the item's state at extraction. It is
   always the item's last closing.
+- GitHub shows every deleted account as one account, `ghost` (id 10137). The events of an account deleted later link
+  `ghost`, which shows the deletion from the event's time on. These events have no `author_history`, since `ghost`
+  pools the histories of all deleted accounts. The leak-safe variant removes every event that links `ghost` or an
+  object whose `created` relation points to it, with these objects, and the other events of each assignment or review
+  request that one of these events starts or ends.
+- Updates of a pull request's branch count from the branch's creation, so `pushed` events made before the opening of
+  a pull request are linked to it and show at their time that a pull request will be opened from the branch. An issue
+  made from a draft issue in a GitHub project (`converted_from_draft`) is likewise linked to the draft's earlier events
+  in the project, such as its addition (`added_to_project_v2`), and an item transferred from another repository keeps
+  its events there, from its opening there, with the number that the transfer gave it, and is the source of the
+  cross-references it made there. The leak-safe variant removes every event that links an item before the item's
+  opening, which for a transferred item is the transfer.
+- An account is timed at its creation, an item outside the log at its opening, a team or git identity at 1970-01-01,
+  often long before anything in the log links it, so the object's initial row shows that it will be linked. The
+  leak-safe variant times every object at its first link and keeps an account's creation date as `created_at`.
 
 In both variants:
 
 - Items still open at extraction are in the log, and their traces are still running (right-censored).
-- User and team attribute values are current values, timed at the account creation date (teams at 1970-01-01).
-- GitHub shows every deleted account as one account, `ghost` (id 10137). The events of an account deleted later link
-  `ghost`, which shows the deletion from the event's time on. These events have no `author_history`, since `ghost`
-  pools the histories of all deleted accounts.
+- User and team attribute values are current values.
 - An object is known from the time of its initial row, while the OCEL `object` table lists every object without time.
-  In the leak-safe variant a commit object starts at the merge that lists it, and the SHAs in event attributes
+  In the leak-safe variant every object starts at its first link, a commit object at the merge that lists it, and the
+  SHAs in event attributes
   (`commit_id`, `before_sha`, `after_sha`) are pseudonyms (`sha-1`, `sha-2`, ..., numbered in the order in which they
   first appear): equal SHAs have equal pseudonyms, but no pseudonym matches a commit object.
 - If GitHub has no event for an item's closing, a `closed` event is added at the item's closing time, without an
   actor, and it is always the item's last closing. Only a few of GitHub's own closings lack an actor, so a closing
-  without an actor can tell that the item is not reopened. Leave such closings out when predicting reopenings.
+  without an actor can tell that the item is not reopened. Leave such closings out when predicting reopenings. GitHub
+  gives no actor for some events of other types too, perhaps of accounts deleted later (the leak audit counts them).
 - Events in the same second have no reliable order, for example `merged` and `closed`.
 - Event attributes describe the event when it happened. They come from the timeline event itself, except
   `author_association` (a value at extraction), `author_history` (added by the release), `inferred_from` (from the
   item's state at extraction) and the attributes of `pushed` events and the SHAs of matched `head_ref_force_pushed`
   events (from the repository activity list).
 - `pushed` events cover the branches of the repository itself (not forks), from the date the repository activity list
-  starts, which is the time of the first `pushed` event. Updates count from the branch's creation, so updates made
-  before the opening of a pull request are linked to it and show at their time that a pull request will be opened from
-  the branch. Both variants keep them as the pull request's own branch work.
-- An issue made from a draft issue in a GitHub project (`converted_from_draft`) is linked to the draft's earlier events
-  in the project, such as its addition (`added_to_project_v2`), which show at their time that an issue will be opened
-  from the draft. Both variants keep them as the issue's own history.
+  starts, which is the time of the first `pushed` event.
 

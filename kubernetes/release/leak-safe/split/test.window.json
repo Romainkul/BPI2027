@@ -3,14 +3,19 @@
     "start": "1970-01-01 00:00:00",
     "end": "2026-12-04 23:12:56"
   },
-  "cases": 893,
+  "cases": 889,
   "cut": {
-    "event": 239146,
-    "object": 17689,
-    "event_object": 497833,
-    "object_object": 4410
+    "event": 235363,
+    "object": 17491,
+    "event_object": 490402,
+    "object_object": 4319
   },
-  "commits_timed_at_their_first_link_in_the_cut": 0,
+  "objects_timed_at_their_first_link_in_the_cut": {
+    "user": 858,
+    "external_issue": 209,
+    "pull_request": 69
+  },
+  "attribute_changes_folded_into_the_first_link": 29,
   "other_pull_requests": 69,
   "cross_references_on_other_pull_requests": 43,
   "checks": {
@@ -19,13 +24,14 @@
     "events_of_other_pull_requests_are_cross_references_with_a_case": true,
     "no_object_row_at_or_after_end": true,
     "o2o_rows_equal_relations_active_in_window": true,
-    "no_commit_timed_before_its_first_link": true,
+    "no_object_timed_before_its_first_link": true,
+    "no_case_retimed": true,
     "ids_and_stored_order_follow_time": true,
     "foreign_key_violations": 0,
     "integrity": "ok",
     "every_dated_relation_between_objects_of_the_cut": true
   },
-  "sha_pseudonyms": 7545,
-  "dated_relation_rows": 22518,
+  "sha_pseudonyms": 7467,
+  "dated_relation_rows": 22221,
   "dated_rows_with_target_outside_cut": 0
 }

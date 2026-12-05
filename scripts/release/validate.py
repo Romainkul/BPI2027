@@ -41,7 +41,8 @@ import sys
 import time
 import warnings
 
-from common import ITEM_TYPES, background_resources, connect_duckdb, github_token, open_ocel, type_tables
+from common import (ITEM_TYPES, OWN_ITEM, RELATION_ADDS, RELATION_REMOVALS, RELATION_TARGETS, background_resources,
+                    connect_duckdb, github_token, open_ocel, type_tables)
 
 background_resources()
 try:   # the PM4Py environment (command `ocel`) lacks the study packages
@@ -54,12 +55,6 @@ try:   # and the study environment lacks PM4Py
     from pm4py.objects.ocel.validation import ocel20_rel_validation
 except ImportError:
     pass
-
-REMOVE = {"review_request_removed", "unassigned"}   # history: the event types that remove a relation
-# event-to-object qualifier of the related object -> object-to-object qualifier in the dated history
-TARGETS = {"created": "created", "requested_reviewer": "requested_reviewer", "requested_team": "requested_team",
-           "assignee": "assignee", "source": "referenced_by"}
-OWN_ITEM = {"timeline_event", "created"}   # qualifiers that link an event to the item it is recorded on
 
 
 def validate(folder, out, live_audit=True):
@@ -219,7 +214,7 @@ def from_ocel(sqlite):
         types = type_tables(db, "event")
         object_type = dict(db.execute("select ocel_id, ocel_type from object"))
         out = Counter()
-        for event_type in ("created", "review_requested", "review_request_removed", "assigned", "unassigned", "cross-referenced"):
+        for event_type in RELATION_ADDS + RELATION_REMOVALS:
             if event_type not in types:
                 continue
             times = dict(db.execute(f'select ocel_id, ocel_time from "event_{types[event_type]}"'))
@@ -231,9 +226,9 @@ def from_ocel(sqlite):
             for eid, objs in by_event.items():
                 issue = next((o for o, q in objs if q in OWN_ITEM and object_type[o] in ITEM_TYPES), None)
                 for oid, q in objs:
-                    if q in TARGETS and oid != issue:
-                        action = "remove" if event_type in REMOVE else "add"
-                        out[(issue, oid, TARGETS[q], str(times[eid])[:19], action)] += 1
+                    if q in RELATION_TARGETS and oid != issue:
+                        action = "remove" if event_type in RELATION_REMOVALS else "add"
+                        out[(issue, oid, RELATION_TARGETS[q], str(times[eid])[:19], action)] += 1
     return out
 
 

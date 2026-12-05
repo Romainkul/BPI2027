@@ -8,8 +8,8 @@ Commands (`python -B scripts/release/split.py <command> --help`):
              if a check fails. The cut has ids of its own, so its items are matched to cases.csv by `number`.
   split      Training and test logs by the unbiased split, as OCEL 2.0 files. Writes into --out train.ocel.sqlite and
              test.ocel.sqlite (each with .object-relations-dated.csv and .window.json), cases.csv, train.cases.csv,
-             test.cases.csv and split.json. Fails if a check fails. (`release.py package` adds each log's .event-objects-dated.csv, the leak
-             audit and PM4Py's checks.)
+             test.cases.csv and split.json. Fails if a check fails. (`release.py package` adds each log's
+             .event-objects-dated.csv, the leak audit and PM4Py's checks.)
 
 Both cut the leak-safe variant of a release: <log-dir>/<log-name>.ocel.sqlite, <log-name>.duckdb and
 tables/object-relations-dated.csv.
@@ -33,13 +33,16 @@ PR) and objects that did not exist yet. The cut keeps:
   from the variant's tables/object-relations-dated.csv (which also holds the requests, assignments and cross-references
   its `object_object` leaves out). Rows whose target is not in the cut are left out and counted, and `split` fails if
   there are any.
-A commit is timed at the earliest merge that lists it, which can be the merge of an item the cut leaves out (a case
-dropped by the split, or a training case for the test log). The cut times it at its first link in the cut instead, and
-dates its `committed_by` relation no earlier, so that the file shows nothing of items it does not contain. Event and
-object types without rows, and attribute columns without a value, are dropped from the schema, which would otherwise
-name types and attributes that first occur after the end. Last, the cut numbers its objects anew from 1, by the time of
-their initial row, and then its events, by time (ties in the order of the log), and its SHA pseudonyms in the order of
-their first value, so that neither says anything of the rows it left out, and stores every table in id order.
+An object starts at its first link in the leak-safe log, which can be an event of an item the cut leaves out (a case
+dropped by the split, or a training case for the test log): a commit merged in another pull request first, or an
+account first active there. A pull request outside the cases starts at its opening, while the cut keeps only its
+cross-references with a case. The cut times every such object at its first link in the cut instead
+(`leaksafe.early_objects`), with the value that each attribute has then, and dates no relation earlier than its two
+objects, so that no object is there before the cut links it and the file shows nothing of items it does not contain. Event and object types without rows, and attribute columns without a value, are dropped
+from the schema, which would otherwise name types and attributes that first occur after the end. Last, the cut numbers
+its objects anew from 1, by the time of their initial row, and then its events, by time (ties in the order of the log),
+and its SHA pseudonyms in the order of their first value, so that neither says anything of the rows it left out, and
+stores every table in id order.
 
 split: the procedure of Weytjens, H., De Weerdt, J.: Creating unbiased public benchmark datasets with data leakage
 prevention for predictive process monitoring. BPM 2021 Workshops, LNBIP 436 (2022), with pull requests as cases. A case
@@ -56,9 +59,9 @@ the end of the log runs to the log's last event.
 Each log is cut with `window` to its own cases: the training log up to the separation, the test log up to the end of
 data, so that every label can be computed. The two logs also keep, as context, the events of issues that are linked
 to no other pull request (the paper's logs have one object type). cases.csv lists every case with its id in the
-leak-safe log, and train.cases.csv and test.cases.csv the cases of each log with their ids in that log. As in the paper, only test prefixes that end between the
-separation and the start of the end window are evaluated, since earlier prefixes would miss the training cases still
-running and later ones the cases that start in the end window.
+leak-safe log, and train.cases.csv and test.cases.csv the cases of each log with their ids in that log. As in the
+paper, only test prefixes that end between the separation and the start of the end window are evaluated, since earlier
+prefixes would miss the training cases still running and later ones the cases that start in the end window.
 
   python -B scripts/release/split.py window modeler/release/leak-safe --log-name modeler --end 2026-06-01 --out <folder> --name train
   python -B scripts/release/split.py split --log-dir modeler/release/leak-safe --log-name modeler \\
@@ -77,10 +80,10 @@ from pathlib import Path
 import shutil
 import sqlite3
 
-from common import ITEM_TYPES, background_resources, connect_duckdb, event_times, initial_rows, open_ocel, type_tables
+from common import background_resources, connect_duckdb, event_times, initial_rows, open_ocel, type_tables
 
 background_resources()
-from leaksafe import SHA_ATTRIBUTES, early_commits, order_out_of_time, order_rows, state_changes
+from leaksafe import SHA_ATTRIBUTES, early_objects, openings, order_out_of_time, order_rows, state_changes
 
 
 # ---------------- window ---------------------------------------------------------------------------------------------
@@ -118,20 +121,25 @@ def active(changes, start):
     return on
 
 
-def retime_commits(s):
-    """Time each commit whose initial row predates its first link in the cut at that link. Returns {commit ocel_id: new
-    time (datetime)}. Runs inside the cut's transaction."""
-    early = early_commits(s)
-    if not early:
-        return {}
-    table = type_tables(s, "object")["commit"]
-    later = s.execute(f"""select count(*) from 'object_{table}' where ocel_changed_field is not null
-                          and ocel_id in ({",".join("?" * len(early))})""", sorted(early)).fetchone()[0]
-    if later:
-        raise SystemExit(f"{later} attribute changes of commits: re-timing their initial rows would reorder them")
-    s.executemany(f"update 'object_{table}' set ocel_time = ? where ocel_id = ? and ocel_changed_field is null",
-                  [(t, o) for o, t in sorted(early.items())])
-    return {o: datetime.fromisoformat(t) for o, t in early.items()}
+def retime_objects(s):
+    """Time each object whose initial row predates its first link in the cut (`early_objects`) at that link, the
+    objects that no event links after the objects with a relation to them, and fold its attribute changes before that
+    link into its initial row, so that the row holds the value of each attribute then. Returns {ocel_id: new time
+    (datetime)}, the objects moved per type and the number of changes folded. Runs inside the cut's transaction."""
+    tables, types = type_tables(s, "object"), dict(s.execute("select ocel_id, ocel_type from object"))
+    moved, folded = {}, 0
+    while early := early_objects(s):
+        for o, t in sorted(early.items()):
+            table = f"object_{tables[types[o]]}"
+            for row, field in s.execute(f"""select rowid, ocel_changed_field from '{table}' where ocel_id = ?
+                    and ocel_changed_field is not null and ocel_time < ? order by ocel_time, rowid""", (o, t)).fetchall():
+                s.execute(f"""update '{table}' set "{field}" = (select "{field}" from '{table}' where rowid = ?)
+                              where ocel_id = ? and ocel_changed_field is null""", (row, o))
+                s.execute(f"delete from '{table}' where rowid = ?", (row,))
+                folded += 1
+            s.execute(f"update '{table}' set ocel_time = ? where ocel_id = ? and ocel_changed_field is null", (t, o))
+            moved[o] = datetime.fromisoformat(t)
+    return moved, dict(Counter(types[o] for o in moved).most_common()), folded
 
 
 def prune_schema(s):
@@ -151,12 +159,6 @@ def prune_schema(s):
                     dropped["columns"].append(f"{table}.{column}")
                     s.execute(f'alter table "{table}" drop column "{column}"')
     return dropped
-
-
-def opened(s):
-    """SQL for every item's opening: (ocel_id, ocel_time) of the initial rows of the `issue` and `pull_request` tables."""
-    omap = type_tables(s, "object")
-    return initial_rows(omap[t] for t in ITEM_TYPES if t in omap)
 
 
 def renumber(s):
@@ -223,7 +225,7 @@ def cut(log_dir, log_name, start, end, out, name, items=None):
     S, E = start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S")
     emap, omap = type_tables(s, "event"), type_tables(s, "object")
     s.execute(f"create temp table et as {event_times(emap.values())}")
-    s.execute(f"create temp table opened as {opened(s)}")
+    s.execute(f"create temp table opened as {openings(s, emap, omap)}")
     # the pull requests that are not cases of this log (none in a time window)
     excluded = set() if items is None else {o for (o,) in s.execute("select ocel_id from object where ocel_type = 'pull_request'")} - {str(i) for i in items}
     s.execute("create temp table excluded (ocel_id text primary key)")
@@ -264,7 +266,7 @@ def cut(log_dir, log_name, start, end, out, name, items=None):
         # attribute changes after the end were not known yet
         s.execute(f"delete from 'object_{m}' where ocel_changed_field is not null and ocel_time >= ?", (E,))
     s.execute("delete from object where ocel_id not in (select ocel_id from keep_o)")
-    retimed = retime_commits(s)
+    retimed, moved, folded = retime_objects(s)
     pruned = prune_schema(s)
     s.execute("commit")
     emap, omap = type_tables(s, "event"), type_tables(s, "object")
@@ -278,20 +280,23 @@ def cut(log_dir, log_name, start, end, out, name, items=None):
     of_others = {e: objs for e, objs in links.items() if items is not None and objs.keys() & other_prs}
     report = {"window": {"start": S, "end": E}, "cases": None if items is None else len(items), "full": full,
               "cut": {t: s.execute(f"select count(*) from {t}").fetchone()[0] for t in full},
-              "commits_timed_at_their_first_link_in_the_cut": len(retimed), "schema_pruned": pruned,
+              "objects_timed_at_their_first_link_in_the_cut": moved, "attribute_changes_folded_into_the_first_link": folded,
+              "schema_pruned": pruned,
               "other_pull_requests": len({o for objs in of_others.values() for o in objs.keys() & other_prs}),
               "cross_references_on_other_pull_requests": sum(1 for objs in of_others.values()
                                                              if any(objs[o] == "timeline_event" for o in objs.keys() & other_prs))}
     report["checks"] = {
         "event_times_within_window": s.execute(f"select min(ocel_time) >= ? and max(ocel_time) < ? from ({event_times(emap.values())})",
                                                (S, E)).fetchone()[0] == 1,
-        "no_item_opened_at_or_after_end": s.execute(f"select count(*) from ({opened(s)}) where ocel_time >= ?", (E,)).fetchone()[0] == 0,
+        "no_item_opened_at_or_after_end": s.execute(f"select count(*) from ({openings(s, emap, omap)}) where ocel_time >= ?",
+                                                    (E,)).fetchone()[0] == 0,
         "events_of_other_pull_requests_are_cross_references_with_a_case": all(
             types[e] == "cross-referenced" and objs.keys() & case_ids for e, objs in of_others.items()),
         "no_object_row_at_or_after_end": sum(s.execute(f"select count(*) from 'object_{m}' where ocel_time >= ?", (E,)).fetchone()[0]
                                              for m in omap.values()) == 0,
         "o2o_rows_equal_relations_active_in_window": len(kept) == report["cut"]["object_object"],
-        "no_commit_timed_before_its_first_link": not early_commits(s)}
+        "no_object_timed_before_its_first_link": not early_objects(s),
+        "no_case_retimed": not retimed.keys() & case_ids}
     objects = {o for (o,) in s.execute("select ocel_id from object")}
     s.execute("begin")
     ids = renumber(s)
@@ -305,7 +310,7 @@ def cut(log_dir, log_name, start, end, out, name, items=None):
                                  "foreign_key_violations": len(s.execute("pragma foreign_key_check").fetchall()),
                                  "integrity": s.execute("pragma integrity_check").fetchone()[0]})
     source = history_csv(log_dir / "tables" / "object-relations-dated.csv", end)
-    floor = lambda k, ts: max(ts, retimed[k[0]]) if k[0] in retimed else ts   # committed_by of a re-timed commit
+    floor = lambda k, ts: max([ts] + [retimed[o] for o in k[:2] if o in retimed])   # no earlier than its two objects
     rows = [(floor(k, ts), k, added) for k, ch in source.items() if own(k) for ts, added in ch]
     outside = [r for r in rows if r[1][1] not in objects]
     new = ids["objects"]
@@ -372,7 +377,8 @@ def choose(cs):
 
 
 LONG, WINDOW, OPEN = "dropped: longer than the duration cutoff", "dropped: starts in the end window", "dropped: open at the end of data"
-CUT_SUMMARY = ("window", "cut", "dated_relation_rows", "commits_timed_at_their_first_link_in_the_cut", "schema_pruned",
+CUT_SUMMARY = ("window", "cut", "dated_relation_rows", "objects_timed_at_their_first_link_in_the_cut",
+               "attribute_changes_folded_into_the_first_link", "schema_pruned",
                "other_pull_requests", "cross_references_on_other_pull_requests", "sha_pseudonyms")
 
 

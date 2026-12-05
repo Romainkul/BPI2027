@@ -6,13 +6,13 @@ Every issue and pull request of the public GitHub repository `camunda/camunda-mo
 
 | | `full/` | `leak-safe/` |
 |---|---|---|
-| What it is | PyStack't's output, with `author_history` added | the same log with the fields that show something before it was known removed or replaced, apart from a few it keeps and lists |
+| What it is | PyStack't's output, with `author_history` added | the same log with the fields that show something before it was known removed or replaced, apart from two kinds of values that it keeps and lists |
 | Use it for | discovery, descriptive analysis, further exports with PyStack't | prediction, analyses of what was known when, the training and test logs |
-| Events | 130,384 of 61 types | 124,389 of 60 types |
-| Objects | 5,810 commit, 3,554 issue, 2,784 pull_request, 1,868 external_issue, 1,026 user, 3 team | 4,438 commit, 3,554 issue, 2,784 pull_request, 1,868 external_issue, 973 user, 3 team |
-| Event-to-object links | 287,769 | 271,492 |
+| Events | 130,384 of 61 types | 121,773 of 60 types |
+| Objects | 5,810 commit, 3,554 issue, 2,784 pull_request, 1,868 external_issue, 1,026 user, 3 team | 4,438 commit, 3,544 issue, 2,784 pull_request, 1,862 external_issue, 968 user, 3 team |
+| Event-to-object links | 287,769 | 265,900 |
 
-The leak-safe variant removes these fields of the full variant, which show something before it was known: GitHub's `author_association` (a value at extraction), commit events dated by git (a merged pull request is linked to its final commits from its merge instead, and the commits of pull requests never merged are only in the full variant), object-to-object relations that change over time (they stay dated in the events), links that exist only for commits that survived, and values at extraction (the title, state, closing and merge times of items outside the log, and the mark on closings that GitHub has no event for). The SHAs in its event attributes are pseudonyms, and it numbers events and objects anew in time order. It keeps a few such fields: closings without an actor, branch updates made before their pull request was opened, the events of a draft issue in a GitHub project before the issue made from it was opened, the account `ghost` that stands for deleted accounts, and the values at extraction of accounts, teams and the items outside the log that identify them. `tables/leaking-fields.csv` lists all these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.
+The leak-safe variant removes these fields of the full variant, which show something before it was known: GitHub's `author_association` (a value at extraction), commit events dated by git (a merged pull request is linked to its final commits from its merge instead, and the commits of pull requests never merged are only in the full variant), object-to-object relations that change over time (they stay dated in the events), links that exist only for commits that survived, values at extraction (the title, state, closing and merge times of items outside the log, and the mark on closings that GitHub has no event for), events that link an item before its opening (branch updates, the events of draft issues and the events of transferred items before the transfer), and the account `ghost` that stands for deleted accounts, with its events and the items it created. Every object starts at its first link, the SHAs in its event attributes are pseudonyms, and it numbers events and objects anew in time order. It keeps two such kinds of fields: events without an actor, and the values at extraction of accounts, teams and the items outside the log that identify them. `tables/leaking-fields.csv` lists all these fields, and `DATA_DICTIONARY.md` §2 every difference with its count.
 
 | | |
 |---|---|

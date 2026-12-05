@@ -18,6 +18,13 @@ CURATED = {"CLAassistant": "CLA service", "snyk-bot": "security scanner", "ultra
            "bpmn-io-bot": "bpmn-io automation"}
 SUSPECTED = {"DevAutomationInf": "automation-like name, unverified"}
 ITEM_TYPES = ("issue", "pull_request")   # the object types of the repository's own items
+OWN_ITEM = ("timeline_event", "created")   # qualifiers that link an event to the item it is recorded on
+# The dated history of relations in the events: the event types that add a relation, those that remove one, and the
+# event-to-object qualifier of the related object -> the object-to-object qualifier of the relation
+RELATION_ADDS = ("created", "review_requested", "assigned", "cross-referenced")
+RELATION_REMOVALS = ("review_request_removed", "unassigned")
+RELATION_TARGETS = {"created": "created", "requested_reviewer": "requested_reviewer", "requested_team": "requested_team",
+                    "assignee": "assignee", "source": "referenced_by"}
 # set by the venv launcher, so that another Python started with them would load the wrong standard library
 CLEAN_ENV = ("PYTHONHOME", "UV_INTERNAL__PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")
 
